@@ -4,7 +4,8 @@
 
 Lets a trusted client of the gRPC consumer block stream push beacon blocks into
 the gateway, which relays them to its consensus client and to mump2p under the
-block source `stream`.
+block source `stream`. Makes a failed token re-verification always end a
+consumer stream.
 
 ## ADDED Requirements
 
@@ -31,11 +32,11 @@ The WebSocket transport SHALL stay read-only.
 
 #### Scenario: Invalid token and block in one message
 - **WHEN** a client sends a token that fails verification, or names another subject, together with a block
-- **THEN** the gateway keeps the previous identity, publishes nothing, and ends the stream with `PermissionDenied`
+- **THEN** the gateway publishes nothing, counts the push as `denied`, and ends the stream with `PermissionDenied`
 
 #### Scenario: Token-only message
 - **WHEN** a client sends a message with a token and an empty block field
-- **THEN** the gateway treats it as a token refresh only
+- **THEN** the gateway treats it as a token refresh only; a refresh that fails verification is counted and ignored, and the previous token stays in force
 
 #### Scenario: Existing read-only client
 - **WHEN** a client that never sends a block subscribes as today
@@ -44,14 +45,10 @@ The WebSocket transport SHALL stay read-only.
 ### Requirement: Push authorization
 The gateway SHALL accept a push only when all hold: `stream_publish_enable` is
 on, stream auth is on, the current token carries the `scope` grant
-`stream:publish`, the current token has not expired (with the same clock-skew
-tolerance the token verifier applies), and no periodic re-verification of the
-current token has failed on this stream. A failed re-verification SHALL end push
-rights for the rest of the stream; a later refresh SHALL NOT restore them. These
-checks SHALL apply whatever
-`stream_reauth_mode` is; the mode keeps governing the read path only. Any failed
-condition SHALL end the stream with `PermissionDenied`. Reading the stream SHALL
-need no grant.
+`stream:publish`, and the current token has not expired (with the same
+clock-skew tolerance the token verifier applies). A push with an expired token
+SHALL end the stream with `Unauthenticated`. Any other failed condition SHALL
+end the stream with `PermissionDenied`. Reading the stream SHALL need no grant.
 
 #### Scenario: Flag off
 - **WHEN** `stream_publish_enable` is off and a client with `stream:publish` pushes a block
@@ -61,25 +58,38 @@ need no grant.
 - **WHEN** a client whose token has no `stream:publish` grant pushes a block
 - **THEN** the gateway ends the stream with `PermissionDenied`
 
-#### Scenario: Expired token in observe mode
-- **WHEN** `stream_reauth_mode` is `observe`, the client's token expired more than the skew tolerance ago, and the client pushes a block
-- **THEN** the gateway ends the stream with `PermissionDenied`
-
-#### Scenario: Re-verification failed in observe mode
-- **WHEN** `stream_reauth_mode` is `observe`, a periodic re-verification of the current token fails, and the client then pushes a block
-- **THEN** the gateway ends the stream with `PermissionDenied`, while a client that does not push keeps reading
-
-#### Scenario: Refresh after a failed re-verification
-- **WHEN** a periodic re-verification has failed, the client then sends a valid refreshed token with `stream:publish`, and pushes a block
-- **THEN** the gateway ends the stream with `PermissionDenied`, and the client regains push rights only on a new connection
+#### Scenario: Expired token at push
+- **WHEN** the client's token expired more than the skew tolerance ago, no periodic re-verification has run since, and the client pushes a block
+- **THEN** the gateway publishes nothing, counts the push as `denied`, and ends the stream with `Unauthenticated`
 
 #### Scenario: Token downgrade
-- **WHEN** a client with `stream:publish` refreshes to a token without the grant, a periodic re-verification runs, and the client pushes a block
+- **WHEN** a client with `stream:publish` refreshes to a token without the grant and then pushes a block
 - **THEN** the gateway ends the stream with `PermissionDenied`
 
 #### Scenario: Read without grant
 - **WHEN** a client with a valid `aud=stream` token and no `scope` subscribes
 - **THEN** the subscription works as before
+
+### Requirement: Token re-verification ends the stream
+When stream auth is on, the gateway SHALL re-verify the token each consumer
+stream last presented every `stream_reauth_interval_sec`, on both transports.
+Any failed re-verification SHALL end the stream: gRPC with `Unauthenticated`,
+WebSocket with close code `1008`. No setting SHALL keep a stream open after a
+failed re-verification; `stream_reauth_mode` SHALL no longer exist. Keeping the
+token fresh SHALL be the client's responsibility. When stream auth is off, no
+re-verification SHALL run.
+
+#### Scenario: Expired token without push
+- **WHEN** a client's token expires, the client sends no refresh, and the next re-verification runs
+- **THEN** the gateway ends the stream (gRPC `Unauthenticated`, WebSocket `1008`), whether or not the client ever pushed
+
+#### Scenario: Refresh before expiry
+- **WHEN** a client sends a valid refreshed token before its current token expires
+- **THEN** later re-verifications check the refreshed token and the stream keeps streaming
+
+#### Scenario: Old config with the removed key
+- **WHEN** the gateway starts with a config that still sets `stream_reauth_mode: observe`
+- **THEN** startup succeeds, the key has no effect, and a failed re-verification still ends the stream
 
 ### Requirement: Publish-enable configuration
 The gateway SHALL provide `stream_publish_enable` (`OPT_STREAM_PUBLISH_ENABLE`),
@@ -96,15 +106,16 @@ default `false`. Startup SHALL fail when it is on together with any of:
 
 #### Scenario: Publish with stream-only
 - **WHEN** the gateway starts with `stream_publish_enable: true` and `stream_only: true`
-- **THEN** config validation fails with an error naming both settings
+- **THEN** config validation fails with an error naming both settings and stating that push needs the CL host, so `stream_only` must be off
 
 ### Requirement: Processing of a pushed block
-The gateway SHALL handle a pushed block as an arrival with source `stream`, in
-this order: decode the header; record arrival telemetry and emit the block to
-stream subscribers with `source = "stream"`; drop a block more than 3 slots
-behind the current slot; drop a block it has already handled from any source.
-Emit and telemetry SHALL happen before the duplicate check, as for every other
-source. Otherwise the gateway SHALL publish the block to mump2p with no further
+A pushed block SHALL pass the same filters as a block from the CL or mump2p.
+The gateway SHALL handle it as an arrival with source `stream`, in this order:
+decode the header; record arrival telemetry and emit the block to stream
+subscribers with `source = "stream"`, flagged `stale` when it is more than 3
+slots behind the current slot; drop a stale block from publishing; drop a block
+it has already handled from any source. Emit and telemetry SHALL happen before
+the stale and duplicate checks, as for every other source. Otherwise the gateway SHALL publish the block to mump2p with no further
 gate, and to the CL subject to the same propagation switch and forwarding rules
 as a block from mump2p. The topic SHALL be the beacon-block topic of the active
 fork digest. A pushed block SHALL NOT update the gateway's last-block-received
@@ -120,7 +131,7 @@ time or the health check that reads it.
 
 #### Scenario: Stale block
 - **WHEN** a client pushes a block more than 3 slots behind the current slot
-- **THEN** the gateway publishes nothing and counts the push as `stale`
+- **THEN** subscribers receive it with `source = "stream"` and `stale = true`, the gateway publishes nothing, and counts the push as `stale`
 
 #### Scenario: Undecodable payload
 - **WHEN** a client pushes bytes that are not a valid snappy-compressed beacon block
