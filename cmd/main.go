@@ -33,7 +33,9 @@ var (
 )
 
 // lateLokiWriter discards writes until a LokiWriter is stored after auth succeeds.
-type lateLokiWriter struct{ atomic.Pointer[telemetry.LokiWriter] }
+type lateLokiWriter struct {
+	atomic.Pointer[telemetry.LokiWriter]
+}
 
 func (l *lateLokiWriter) Write(p []byte) (int, error) {
 	if w := l.Load(); w != nil {
