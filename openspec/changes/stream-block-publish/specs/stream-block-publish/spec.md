@@ -181,6 +181,10 @@ arrival time when none is recorded yet for that slot.
 - **WHEN** a slot's block arrives first by push and later from mump2p
 - **THEN** the latency record holds the push time as the mump2p time, the later mump2p copy fills only the mump2p peer fields, and the first-seen counter for `stream` increases by one
 
+#### Scenario: Self-echo of a push
+- **WHEN** `ExcludeSelfMessages` is off and the local mump2p node delivers the pushed block back to the gateway
+- **THEN** subscribers receive one event with `source = "stream"` and one with `source = "mump2p"`, and health does not change
+
 ### Requirement: Publication of a pushed block
 A fresh push SHALL be published to mump2p with no further gate, and to the CL
 subject to the same propagation switch and forwarding rules as a block from
