@@ -8,19 +8,35 @@ block elsewhere, and the gateway should relay that block to its consensus
 client (CL) and to mump2p the same way it relays blocks from either network
 today.
 
+Stream re-authentication ships in the transitional `observe` mode, which keeps
+a stream open after its token stops verifying. Revocation lag is then bounded
+by connection lifetime, not token lifetime. That mode existed for consumers
+that could not refresh in-band; Mimir shows no live stream connections across
+the fleet over the last 7 days, so the transition is no longer needed. A push
+path makes the gap worse, so this change closes it.
+
 ## What Changes
 
 - The gRPC `Subscribe` stream accepts a beacon block from the client: the gossip
   payload `snappy(SSZ(SignedBeaconBlock))`, bytes only. WebSocket stays
   read-only.
-- New block source `stream`. A pushed block runs through the existing arrival
-  path (decode, stale check, stream emit, dedup) and is published to mump2p and,
-  through the existing CL forwarding gates, to the CL.
+- New block source `stream`. A pushed block passes the same filters as a block
+  from the CL or mump2p: it runs through the existing arrival path (decode,
+  stream emit, stale check, dedup) and is published to mump2p and, through the
+  existing CL forwarding gates, to the CL.
 - Push is allowed only when all hold: the new config flag
   `stream_publish_enable` is on, stream auth is on, the current token carries
-  the new `scope` grant `stream:publish`, the token has not expired, and no
-  re-verification of it has failed. Any other push closes the stream with
-  `PermissionDenied`.
+  the new `scope` grant `stream:publish`, and the token has not expired. A push
+  with an expired token closes the stream with `Unauthenticated`; any other
+  denied push closes it with `PermissionDenied`.
+- `stream_publish_enable` cannot be combined with `stream_only`: push targets
+  the CL, and `stream_only` has no CL host.
+- **BREAKING** (config and read path): `stream_reauth_mode` is removed. With
+  stream auth on, the gateway re-verifies the presented token every
+  `stream_reauth_interval_sec`, and any failure ends the stream (gRPC
+  `Unauthenticated`, WebSocket close `1008`). Keeping the token fresh is the
+  client's job. An old config that still sets the key loads without error and
+  gets the new behavior.
 - The stream verifier starts reading the `scope` claim of `aud=stream` tokens.
   Reading the stream still needs no grant.
 - No per-block acknowledgement. A new metric counts each push outcome, and the
@@ -40,12 +56,13 @@ today.
 
 ### Modified Capabilities
 
-None. No main specs exist yet under `openspec/specs/`; the stream's read path
-is unchanged.
+None. No main specs exist yet under `openspec/specs/`. The re-auth rule for the
+read path is stated as a requirement of this change's spec.
 
 ## Impact
 
-- Code: `pkg/service/stream` (gRPC server, auth), `pkg/service/gossipsub-gateway`
+- Code: `pkg/service/stream` (gRPC server, WS server, auth, `transport.go`
+  re-auth), `pkg/service/gossipsub-gateway`
   (push entry point, arrival path), `pkg/service/bootstrapper`, `pkg/entities`
   (`SourceStream`), `pkg/service/telemetry`, `pkg/config`, `cmd/main.go`
   (wiring order).
@@ -56,5 +73,9 @@ is unchanged.
   (can start as a local constant until released).
 - External: the auth service must mint `aud=stream` tokens with
   `scope: "stream:publish"` for clients allowed to push.
-- Docs: ADR-0011 is amended — the gRPC stream gains a write path, and
-  subscribers may receive client-pushed blocks.
+- Config: `stream_reauth_mode` / `OPT_STREAM_REAUTH_MODE` is removed from
+  `AppConfig`, its validation, and `config/sample.app_conf.yml`.
+- Docs: ADR-0011 is amended — the "consumer write path" non-goal is lifted, the
+  gRPC stream gains a write path, subscribers may receive client-pushed blocks,
+  and the `observe`/`off` re-auth modes are gone. The next docs version and the
+  release notes state the removed setting.
