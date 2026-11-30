@@ -90,29 +90,40 @@ second stream for one client kind and no stated need for acks.
 ### D2. Authenticator returns an identity
 Change `ConsumerAuthenticator.Authenticate(token) (Identity, error)` where
 `Identity` holds `Subject` and `CanPublish bool`. The JWKS implementation sets
-`CanPublish` when the `scope` grants include `stream:publish` and `chain_id`
-equals `authMgr.Chain()`. A chain mismatch does not fail `Authenticate`, so
-reading keeps its audience-only rule. `allowAllAuthenticator` returns
+`CanPublish` when the `scope` grants include `stream:publish` and the token's
+`chain_id`, parsed with `chain.ChainFromString` as the p2p path does, equals
+`forkMgr.AppChain()` — the chain whose topics the gateway publishes to. A
+missing or unparsable `chain_id` gives `CanPublish: false`; `authMgr.Chain()`
+is not used because it is empty before the gateway's own token is minted. A
+chain mismatch does not fail `Authenticate`, so reading keeps its
+audience-only rule. `allowAllAuthenticator` returns
 `CanPublish: false`. WS ignores `CanPublish`.
 
 ### D3. Receive goroutine owns refresh and push
 `Subscribe` order: authenticate from metadata, `limiter.acquire`, then the first
-`Recv` (mode, topics; a block here returns `InvalidArgument`, uncounted). Then
-the receive goroutine replaces `recvTokens`:
+`Recv` (mode, topics; a block here returns `InvalidArgument`, uncounted; a
+token here is ignored, as today — identity comes from metadata). `Subscribe`
+wraps the stream context with `context.WithCancelCause`. Then the receive
+goroutine replaces `recvTokens`:
 - It holds the current token and stores it in an `atomic.Pointer[string]` that
   periodic re-auth reads. The refresh channel and `offerLatest` go away, so a
   tick always checks the latest accepted token.
 - A message with a token: `Authenticate` it (same-subject rule). On failure, or
   another subject, end the stream with `Unauthenticated`; a block in the same
   message counts as `denied`. On success store the token.
-- A message with a block: if the publisher is nil, deny with
-  `PermissionDenied`. Else `Authenticate(current token)`: failure denies with
-  `Unauthenticated`; `!CanPublish` denies with `PermissionDenied`. Otherwise
-  call the publisher. `Authenticate` is local and takes microseconds, so it
-  does not delay the publish.
-- On any end, the goroutine counts the push outcome once, sends the status on a
-  1-buffered channel, and returns. The send loop selects on that channel and
-  returns the status.
+- A message with a block: `Authenticate(current token)`; failure denies with
+  `Unauthenticated`. Then a nil publisher or `!CanPublish` denies with
+  `PermissionDenied`. Otherwise call the publisher. `Authenticate` is local and
+  takes microseconds, so it does not delay the publish.
+- Each push is counted once when its outcome is known; a denial counts
+  `denied` before the stream ends.
+- To end the stream the goroutine calls `cancel(status)` and returns. The send
+  loop's existing `<-ctx.Done()` arm returns `context.Cause(ctx)`.
+- A `Recv` error, including `io.EOF` from a client that half-closes, ends the
+  goroutine silently; the stream keeps sending events, as today.
+- WS uses the same scheme: its read pump verifies refreshes, stores the token
+  in an `atomic.Pointer[string]`, and ends the connection with close `1008` on
+  a failed refresh; its refresh channel and `offerLatest` go away too.
 *Alternative:* route pushes through the send loop — it would serialize publishes
 behind `stream.Send` and heartbeat writes to a slow client.
 
@@ -122,8 +133,8 @@ behind `stream.Send` and heartbeat writes to a slow client.
 The gateway service implements it. `NewGRPCServer` moves after
 `gateway.NewService` in `cmd/main.go` because the publisher must exist when the
 server is built; the server still starts listening after `srvGateway.Run()`. A
-nil publisher means publish is off. On shutdown, stop the gRPC server before
-`cancel()`; a push in flight during shutdown may fail to publish.
+nil publisher means publish is off. Shutdown order stays as it is; a push in
+flight during shutdown may fail to publish and is logged.
 
 ### D5. One entry point in the gateway
 `(*Service).PublishStreamBlock(data) Outcome`:
@@ -134,10 +145,16 @@ nil publisher means publish is off. On shutdown, stop the gRPC server before
    It emits and reports to the bootstrapper as for any source.
 3. `invalid` → `invalid`; `stale` → `stale`; `isDuplicateMessage(data)` →
    `duplicate`.
-4. mump2p: `nodeMumP2P.PublishMessage`, no type gate. `published` means the
-   local pubsub accepted it.
-5. CL: skip when `propagationDisabled`, `ShouldForwardMessageToCLP2P` is false,
-   or the topic is not subscribed; else `publishToCLTopic`.
+4. mump2p: extract lines that publish to mump2p in `processCLBeaconBlock`
+   (`PublishMessage`, `IncreaseBadMessagesToMum`, `MumP2PTotalMessagesInc`,
+   `statSendMum`, `RecordMumPublishedAt`) into `publishToMum(l, topic, data,
+   slot)`; the CL path and `PublishStreamBlock` both call it. No type gate.
+   `RecordMumPublishedAt` marks this gateway as the mump2p publisher, so a
+   self-echo of the push reads as this gateway's own publish; `MumSeenAtMs`
+   stays the push arrival time set in step 2.
+5. CL: skip when `propagationDisabled` or `ShouldForwardMessageToCLP2P` is
+   false; else `publishToCLTopic(data, topic, false)` (D12), which is a no-op
+   when the topic is not subscribed.
 6. Return `accepted`. Publish errors are logged and counted by the existing
    per-network counters.
 *Alternative:* reuse `processMumP2PBeaconBlock` — it takes a `*P2PMessage`
@@ -150,8 +167,9 @@ gateway cannot cheaply reject a block of the other fork. Accepted risk below.
 ### D7. Config
 `StreamPublishEnable bool yaml:"stream_publish_enable" env:"OPT_STREAM_PUBLISH_ENABLE" default:"false"`.
 `Validate` rejects it with `stream_enable` off, `stream_require_auth` off,
-`stream_only` on, or a non-loopback `stream_grpc_addr`; each error names both
-settings. Push targets the CL and `stream_only` has no CL host, so that error
+`stream_only` on, or a `stream_grpc_addr` whose host fails the existing
+`isLoopbackHost` (an empty host, `0.0.0.0` and `[::]` fail); each error names
+both settings. Push targets the CL and `stream_only` has no CL host, so that error
 tells the operator to set `stream_only: false`. Bringing up the CL inside
 `stream_only` would make it equal to `stream_only: false`. The pusher runs in
 the same container, and the gRPC server has no TLS, so the push token never
@@ -160,7 +178,9 @@ leaves loopback.
 ### D8. Telemetry and bootstrapper
 - `entities.SourceStream = "stream"`.
 - `IncBlocksFirstSeen`, `IncreaseBadMessages`, `IncParseSSZError`: explicit
-  `stream` branch with its own label or bucket.
+  `stream` branch with its own label or bucket. The periodic stats report in
+  `bg_stat.go` prints and resets the `stream` parse-error bucket and
+  bad-message counter next to the CL and mump2p ones.
 - Bootstrapper `composeBlockTelemetry`: `SourceStream` shares the mump2p rule
   for the arrival time. On create, set `MumSeenAtMs`; leave the peer fields
   empty; do not call `RecordBlockPathArrival`. On update, set `MumSeenAtMs`
@@ -172,9 +192,12 @@ leaves loopback.
   goroutine.
 
 ### D9. Receive size
-`grpc.MaxRecvMsgSize(consensus.MaxCompressedGossipSize() + 64 KiB)` on the stream
-server; 64 KiB covers protobuf framing and a JWT in the same message. D3 makes
-auth and the connection caps run before the first message is read.
+When `stream_publish_enable` is on, set
+`grpc.MaxRecvMsgSize(consensus.MaxCompressedGossipSize() + 64 KiB)` on the
+stream server; 64 KiB covers protobuf framing and a JWT in the same message.
+When it is off, keep the gRPC default of 4 MiB, so a public read-only listener
+gains no larger messages. D3 makes auth and the connection caps run before the
+first message is read.
 
 ### D10. Grant constant
 `GrantStreamPublish = "stream:publish"` belongs in `optimum-common` next to the
@@ -187,9 +210,9 @@ Remove `StreamReauthMode` from `AppConfig` and its validation, and remove
 `ReauthMode`, `ReauthOff`, `ReauthObserve`, `ReauthEnforce` and
 `Config.reauthInterval()` from `pkg/service/stream`. The re-auth ticker always
 runs at `ReauthInterval`; with auth off the allow-all authenticator never
-fails. `reverify` returns "cut" on any failure; `connAuth.failing` and the
-`observe` transition log go away. A failed refresh also ends the stream (D3);
-WS gets the same rule with close `1008`. gRPC keeps `Unauthenticated`, and both
+fails. `reverify` reads the stored token and returns "cut" on any failure;
+`connAuth.failing`, `connAuth.accept` and the `observe` transition log go away.
+A failed refresh also ends the stream on both transports (D3). gRPC keeps `Unauthenticated`, and both
 log the subject. `mump2p_stream_reauth_failures_total` stays and now counts
 cuts. No deprecated field is kept: the YAML loader ignores the old key, and
 Mimir shows no stream consumers that the change could break.
@@ -197,17 +220,20 @@ Mimir shows no stream consumers that the change could break.
 for operators, but extra code for a setting no visible consumer uses.
 
 ### D12. Health inputs
-- Move the `lastBlockReceivedAt` stamp and its metric out of
-  `processBeaconBlockArrival` into its callers: the CL path always, the mump2p
-  path only when the message is not from the gateway's own node, the stream
-  path never.
-- Move `RecordMumMessageAt` into `processMumP2PMessage` after `messageFromSelf`
-  is known, and skip it for self-messages.
-- Move `RecordCLMessageAt` out of `publishToCLTopic` into its two existing
-  callers after a successful publish; `PublishStreamBlock` does not call it.
+- `processBeaconBlockArrival` stamps `lastBlockReceivedAt` and its metric only
+  for `SourceLibP2P`, or for `SourceMumP2P` when `originGatewayID` is not the
+  gateway's own node ID. It never stamps for `SourceStream`.
+- In `handleMessagesFromMumP2PNode`, call `RecordMumMessageAt` only when
+  `msg.SourceNodeID` is not the gateway's own node ID.
+- `publishToCLTopic(data, topic, recordHealth bool)` calls `RecordCLMessageAt`
+  after a real `tp.Publish` only when `recordHealth` is true. The mump2p→CL and
+  aggregated callers pass `true`; `PublishStreamBlock` passes `false`. An
+  unsubscribed topic still records nothing.
 The self-message rule also changes today's behavior: an echo of a CL block the
 gateway published to mump2p no longer keeps `mump2p_health` green. That is
-intended — an echo does not prove the mump2p network is alive.
+intended — an echo does not prove the mump2p network is alive. The gateway's
+own mump2p→CL relay keeps feeding `cl_health`, as added on purpose in commit
+`a4d5529`; only pushes are excluded.
 
 ## Risks / Trade-offs
 
@@ -242,6 +268,9 @@ intended — an echo does not prove the mump2p network is alive.
 - [A slow publish in the receive goroutine delays reading the next message] →
   re-auth reads the stored token, not the channel, so a queued refresh is not
   needed for the tick to pass while the current token is valid.
+- [Loopback is shared beyond the container under `network_mode: host` or with
+  other containers of a k8s pod] → a push still needs a token with
+  `stream:publish`; deployments keep pushers to internal apps.
 
 ## Migration Plan
 
