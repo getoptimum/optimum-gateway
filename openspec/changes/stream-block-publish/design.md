@@ -31,9 +31,10 @@ required behavior. Current code that shapes the approach:
   `HealthMUM()`. `RecordCLMessageAt` runs on every CL receive and inside
   `publishToCLTopic` (callers: mump2p beacon path, aggregated path).
   `RecordMumMessageAt` runs in `handleMessagesFromMumP2PNode` before the
-  self-message check, so an echo of the gateway's own mump2p publish can keep
-  `mump2p_health` green, and with `ExcludeSelfMessages=false` can also stamp
-  `lastBlockReceivedAt`.
+  self-message check. optimum-pubsub delivers the gateway's own mump2p
+  publishes back to it as self-messages (confirmed), so today that echo keeps
+  `mump2p_health` green, and with `ExcludeSelfMessages=false` also stamps
+  `lastBlockReceivedAt` and is emitted to stream subscribers as `mump2p`.
 - `isDuplicateMessage` is a non-atomic `Get`+`Put` on a shared xxHash cache.
 - `publishToCLTopic` returns `nil` when the topic is not subscribed.
   `ShouldForwardMessageToCLP2P` gates CL forwarding by the gateway's own type
@@ -45,7 +46,9 @@ required behavior. Current code that shapes the approach:
 - `cmd/main.go` builds the stream servers before the gateway service, because
   the gateway takes the hub as an emit sink; the gRPC server starts listening
   after `srvGateway.Run()`. Shutdown runs `cancel()`, then stops the stream
-  servers, then the gateway.
+  servers, then the gateway. `grpc.Server.Stop` does not wait for running
+  handlers (confirmed), and `srvGateway.Stop()` closes no channels, so a push
+  in flight at shutdown can fail to publish but cannot panic.
 - Telemetry switches on `entities.Source` with only `libp2p` and `mump2p`
   branches; `IncParseSSZError` sends every non-libp2p source to the mump2p
   bucket.
