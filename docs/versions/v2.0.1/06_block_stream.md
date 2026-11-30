@@ -500,10 +500,10 @@ The token needs the `stream:publish` grant in `scope` and a `chain_id` for this 
 * Later messages may carry a `token`, a `block`, or both. The token applies first.
 * `block` is `snappy(SSZ(SignedBeaconBlock))`.
 * Every push re-verifies the current token. A denial ends the stream: `Unauthenticated` for a token that no longer verifies, `PermissionDenied` for a token without the `stream:publish` grant or with a missing or different `chain_id`.
-* There is no per-push reply. Read the outcome from `mump2p_stream_publish_total{outcome}` (`accepted`, `duplicate`, `stale`, `invalid`, `denied`).
+* There is no per-push reply. `mump2p_stream_publish_total{outcome}` (`accepted`, `duplicate`, `stale`, `invalid`, `denied`) counts outcomes across all pushes; it cannot tell the outcome of one push.
 * The gRPC receive limit is about 12 MiB.
 
-> **Warning.** Grant `stream:publish` only to trusted internal apps. The gateway does not check the proposer signature and does not rate-limit pushes. A pushed block reaches every gateway and its CL through mump2p, so a bad push lowers peer scores fleet-wide.
+> **Warning.** Grant `stream:publish` only to trusted internal apps. The gateway does not check the proposer signature and does not rate-limit pushes. An `accepted` push does not guarantee delivery: the mump2p publish can fail, and the propagation gates can keep it from the CL. A pushed block can still reach every gateway and its CL through mump2p, so a bad push can lower peer scores fleet-wide.
 
 Subscribers on this gateway see a pushed block with `source` `stream`. Other
 gateways see it as `mump2p`. The gateway's own mump2p self-echoes, including of a push, do not feed `mump2p_health` or the last-block time.

@@ -20,7 +20,7 @@ Hence metrics are anchored at the ingress (CL -> Gateway) and egress (Gateway ->
 Gateways report **raw timestamps** per block:
 
 * `t_eth_seen_ms` - First time this gateway saw the block via libp2p
-* `t_mum_seen_ms` - First time this gateway saw the block via mump2p
+* `t_mum_seen_ms` - First time this gateway saw the block via mump2p, or the time of a local stream push if that came first
 * `t_mum_published_ms` - Time this gateway published the block into mump2p (if publisher)
 
 And per attestation:
