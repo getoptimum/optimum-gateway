@@ -11,7 +11,15 @@ required behavior. Current code that shapes the approach:
   the only place that returns a status. It applies refreshed tokens
   (`connAuth.accept`, which calls `Authenticate` again) and runs periodic
   re-auth (`connAuth.reverify`), which cuts a stream only in `enforce` mode
-  (default `observe`). `offerLatest` may drop an older pending token.
+  (default `observe`) and returns `Unauthenticated` ("token expired, refresh
+  required"); WS closes with `1008`. In `off` mode `reauthInterval()` returns 0
+  and no re-auth ticker runs. `connAuth.failing` exists only to log the
+  `observe` transition once. `offerLatest` may drop an older pending token.
+- `optimum-common/pkg/config` loads YAML with a plain `yaml.Unmarshal`, so an
+  unknown key is ignored rather than rejected.
+- Mimir shows `mump2p_stream_reauth_failures_total` on 330 instances with zero
+  increase, and a zero 7-day maximum of `sum(mump2p_stream_connections)` (1 h
+  step). Gateways that do not push to Mimir are not visible.
 - `ConsumerAuthenticator.Authenticate` returns only the subject. WS and gRPC both
   use it. `VerifyStreamToken` already returns full `jwks_verifier.Claims`
   (`GatewayClaims.Scope`, `ExpiresAt`); the verifier allows a 30 s clock skew.
@@ -44,7 +52,8 @@ required behavior. Current code that shapes the approach:
 **Goals:**
 - Reuse the existing arrival, dedup and publish path; add no new queue or
   goroutine.
-- Keep the read path, the WS transport, and existing clients unchanged.
+- Keep the read path and the WS transport unchanged, except that a failed
+  re-auth always ends the stream (D11).
 - Keep `pkg/service/stream` free of an import on the gateway package.
 - Keep the gateway's own liveness and latency signals independent of pushes.
 
@@ -79,17 +88,17 @@ the push check reads. It is also the only place a refreshed token is verified:
   loop over the existing refresh channel, so `accept` no longer re-verifies.
   On failure: if the message also carries a block, deny; otherwise keep the old
   identity and count the auth failure, as `accept` does today.
-- Periodic re-auth in the send loop **never stores**. When it fails, in any
-  mode, it sets an `atomic.Bool` "push revoked"; the read path still follows
-  `stream_reauth_mode`. This removes the race where a re-auth of an older token
-  could restore a grant the client just dropped. The flag is sticky for the
-  life of the stream: a later valid refresh does not clear it. The next push is
-  denied, the stream closes, and the client reconnects with a fresh token.
-- Push check: publisher set, identity `CanPublish`, `time.Now()` before
-  `ExpiresAt + 30 s` (the verifier's skew), and push not revoked.
-- On denial the receive goroutine counts `denied` once, sends the error on a
+- Periodic re-auth in the send loop **never stores** an identity, so a re-auth
+  of an older token cannot restore a grant the client just dropped. A failed
+  re-auth ends the stream (D11), so push rights need no separate revocation.
+- Push check: publisher set, identity `CanPublish`, and `time.Now()` before
+  `ExpiresAt + 30 s` (the verifier's skew). The expiry check closes the window
+  of up to one re-auth interval between ticks.
+- On denial the receive goroutine counts `denied` once, sends the status on a
   1-buffered channel, and returns. The send loop selects on that channel and
-  returns `PermissionDenied`.
+  returns it: `Unauthenticated` when the current token has expired,
+  `PermissionDenied` otherwise (no publisher, no grant, or an invalid token
+  sent together with the block).
 - A block on the first message returns `InvalidArgument` before the receive
   goroutine starts. It is not a push and is not counted.
 *Alternative:* route pushes through the send loop — it would serialize publishes
@@ -128,7 +137,10 @@ gateway cannot cheaply reject a block of the other fork. Accepted risk below.
 ### D7. Config
 `StreamPublishEnable bool yaml:"stream_publish_enable" env:"OPT_STREAM_PUBLISH_ENABLE" default:"false"`.
 `Validate` rejects it with `stream_enable` off, `stream_require_auth` off, or
-`stream_only` on.
+`stream_only` on. Push targets the CL, and `stream_only` has no CL host, no
+libp2p subscriptions and no CL ingest, so the error tells the operator to set
+`stream_only: false`. Bringing up the CL inside `stream_only` would make it
+equal to `stream_only: false`, so no new mode is added.
 
 ### D8. Telemetry
 - `entities.SourceStream = "stream"`.
@@ -157,6 +169,19 @@ p2p grants. Until that release, keep a local constant in `auth_token` and parse
 `scope` with the same SP-only split. The `aud=stream` check keeps this grant off
 p2p tokens, so the p2p role fallback in `CanPublish` is unaffected.
 
+### D11. Re-auth always ends the stream
+Remove `StreamReauthMode` from `AppConfig` and its validation, and remove
+`ReauthMode`, `ReauthOff`, `ReauthObserve`, `ReauthEnforce` and
+`Config.reauthInterval()` from `pkg/service/stream`. The re-auth ticker runs at
+`ReauthInterval` whenever stream auth is on. `connAuth.reverify` returns "cut"
+on any failure; `connAuth.failing` and the `observe` transition log go away.
+gRPC keeps `Unauthenticated` and WS keeps close `1008`, both with the subject
+in the log. `mump2p_stream_reauth_failures_total` stays and now counts cuts.
+No deprecated field is kept: the YAML loader ignores the old key, and Mimir
+shows no stream consumers that the change could break.
+*Alternative:* keep the field and fail startup on a non-`enforce` value — louder
+for operators, but extra code for a setting no visible consumer uses.
+
 ## Risks / Trade-offs
 
 - [No signature check and no rate limit: a client with the grant can push any
@@ -174,10 +199,15 @@ p2p tokens, so the p2p role fallback in `CanPublish` is unaffected.
 - [A pushed block is emitted to all stream subscribers, including the pusher,
   before the duplicate check] → by design, flagged `source = "stream"`; clients
   that push must drop their own echoes; ADR-0011's trust note is amended.
-- [Push revocation is sticky: a transient re-auth failure (for example a JWKS
-  fetch error), or a re-auth that checks a token the send loop has not yet
-  replaced, ends push rights for that stream] → the next push closes the stream
-  and the client reconnects; reconnecting is cheap and keeps the rule simple.
+- [Any failed re-auth ends the stream, including one that checks a token the
+  send loop has not yet replaced because the refresh is still in the channel,
+  or one after a signing key leaves the JWKS] → clients refresh before `exp`;
+  reconnecting is cheap. Verification uses the cached JWKS, so a JWKS fetch
+  error alone rarely fails a token that verified before.
+- [An old config with `stream_reauth_mode: observe` silently switches to
+  always-cut] → release notes and the next docs version state the removal;
+  Mimir shows no live stream consumers. Gateways outside Mimir with long-lived
+  consumers that never refresh will see their streams cut at token expiry.
 - [The larger receive limit also applies to the first, unauthenticated
   message] → bounded by the existing connection caps and `maxConcurrentStreams`;
   the listener defaults to loopback.
@@ -186,8 +216,9 @@ p2p tokens, so the p2p role fallback in `CanPublish` is unaffected.
 
 ## Migration Plan
 
-1. Ship with `stream_publish_enable: false`; nothing changes for existing
-   deployments or clients.
+1. Ship with `stream_publish_enable: false`. The only change for existing
+   deployments is D11: a stream whose token stops verifying now ends. Rollback
+   of D11 is a release rollback; there is no setting for it.
 2. Mint `aud=stream` tokens with `scope: "stream:publish"` for allowed clients.
 3. Enable the flag per host. Rollback: turn the flag off; pushes are then denied
    and reads continue.
