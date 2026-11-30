@@ -37,8 +37,10 @@ path makes the gap worse, so this change closes it.
   loopback `stream_grpc_addr`, and `stream_only` off (push targets the CL, and
   `stream_only` has no CL host).
 - The gRPC server authenticates from metadata and admits the connection before
-  it reads the first message, and raises its receive limit above the largest
-  gossip block.
+  it reads the first message. When publish is on, it raises its receive limit
+  above the largest gossip block; otherwise the 4 MiB default stays.
+- WebSocket gets the same refresh handling as gRPC: the read pump verifies each
+  refresh and re-auth checks the latest accepted token.
 - **BREAKING** (config and read path): `stream_reauth_mode` is removed. With
   stream auth on, the gateway re-verifies the presented token every
   `stream_reauth_interval_sec`, and any failure ends the stream (gRPC
@@ -70,7 +72,7 @@ rules for the read path are stated as requirements of this change's spec.
   re-auth), `pkg/service/gossipsub-gateway` (push entry point, arrival path,
   health inputs), `pkg/service/bootstrapper`, `pkg/entities` (`SourceStream`),
   `pkg/service/auth_token`, `pkg/service/telemetry`, `pkg/config`,
-  `cmd/main.go` (wiring and shutdown order).
+  `cmd/main.go` (wiring order).
 - API: `proto/.../stream/v1/stream.proto` gains a block field on
   `SubscribeRequest` and an updated RPC comment; regenerated `stream.pb.go`.
   Existing clients are unaffected on the wire.

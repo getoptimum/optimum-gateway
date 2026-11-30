@@ -14,7 +14,9 @@ The gRPC `Subscribe` stream SHALL accept, on any client message after the first,
 a beacon block as the gossip payload `snappy(SSZ(SignedBeaconBlock))`, bytes
 only. An empty block field SHALL mean the message carries no block. A block on
 the first message SHALL end the stream with `InvalidArgument` and SHALL NOT
-count as a push. The WebSocket transport SHALL stay read-only.
+count as a push; a token on the first message SHALL be ignored. A client that
+half-closes its side SHALL keep receiving events. The WebSocket transport SHALL
+stay read-only.
 
 #### Scenario: Block on a later message
 - **WHEN** an authorized client sends a block on its second `SubscribeRequest`
@@ -28,6 +30,10 @@ count as a push. The WebSocket transport SHALL stay read-only.
 - **WHEN** a client that never sends a block subscribes and refreshes its token in time
 - **THEN** it receives the same frames as before this change
 
+#### Scenario: Half-closed client
+- **WHEN** a client sends its first `SubscribeRequest` and then half-closes its send side
+- **THEN** the stream keeps sending events until the token stops verifying
+
 ### Requirement: Token and block in one message
 When one message carries both a token and a block, the gateway SHALL apply the
 token as a refresh first and check the push against the refreshed token. A
@@ -38,8 +44,9 @@ message with a token and no block SHALL be a refresh only.
 - **THEN** the gateway accepts the push
 
 ### Requirement: Failed refresh ends the stream
-A refreshed token that fails verification, or names another subject, SHALL end
-the stream with `Unauthenticated`, whether or not the message carries a block.
+On both transports, a refreshed token that fails verification, or names
+another subject, SHALL end the stream: gRPC with `Unauthenticated`, WebSocket
+with close code `1008`, whether or not the message carries a block.
 A block in that message SHALL NOT be published and SHALL be counted as
 `denied`.
 
@@ -52,11 +59,13 @@ A block in that message SHALL NOT be published and SHALL be counted as
 - **THEN** the gateway publishes nothing, counts the push as `denied`, and ends the stream with `Unauthenticated`
 
 ### Requirement: Push authorization
-On every push the gateway SHALL verify the current token again. It SHALL accept
-the push only when `stream_publish_enable` is on, stream auth is on, the token
-verifies, the token carries the `scope` grant `stream:publish`, and the token's
-`chain_id` equals the gateway's chain. Reading the stream SHALL need no grant
-and SHALL keep its current chain rules.
+On every push the gateway SHALL verify the current token again, before any
+other check. It SHALL accept the push only when the token verifies,
+`stream_publish_enable` is on, stream auth is on, the token carries the
+`scope` grant `stream:publish`, and the token's `chain_id` parses to the chain
+whose topics the gateway publishes to. A missing or unparsable `chain_id`
+SHALL deny the push. Reading the stream SHALL need no grant and SHALL keep its
+current chain rules.
 
 #### Scenario: Read without grant
 - **WHEN** a client with a valid `aud=stream` token and no `scope` subscribes
@@ -78,6 +87,10 @@ with `PermissionDenied`. Each denied push SHALL publish nothing and count as
 
 #### Scenario: Token of another chain
 - **WHEN** a client whose token carries `stream:publish` and a `chain_id` other than the gateway's pushes a block
+- **THEN** the gateway ends the stream with `PermissionDenied`
+
+#### Scenario: Token without a chain
+- **WHEN** a client whose token carries `stream:publish` and no `chain_id` pushes a block
 - **THEN** the gateway ends the stream with `PermissionDenied`
 
 #### Scenario: Expired token at push
@@ -135,7 +148,7 @@ default `false`. Startup SHALL fail when it is on together with any of:
 - **THEN** config validation fails with an error naming both settings and stating that push needs the CL host, so `stream_only` must be off
 
 #### Scenario: Publish on a public listener
-- **WHEN** the gateway starts with `stream_publish_enable: true` and `stream_grpc_addr: 0.0.0.0:9100`
+- **WHEN** the gateway starts with `stream_publish_enable: true` and `stream_grpc_addr` set to `0.0.0.0:9100`, `:9100`, or `[::]:9100`
 - **THEN** config validation fails with an error naming both settings
 
 ### Requirement: Filtering of a pushed block
@@ -217,9 +230,15 @@ source.
 - **THEN** the parse-error and bad-message metrics count it under `stream`, not under mump2p
 
 ### Requirement: Largest gossip block fits
-The gRPC stream server SHALL accept a client message as large as the largest
-compressed gossip block plus protobuf framing and a token.
+When `stream_publish_enable` is on, the gRPC stream server SHALL accept a
+client message as large as the largest compressed gossip block plus protobuf
+framing and a token. When it is off, the server SHALL keep the gRPC default
+receive limit of 4 MiB.
 
-#### Scenario: Large block
-- **WHEN** an authorized client pushes a valid block whose compressed size exceeds 4 MiB
-- **THEN** the gateway receives and processes it without ending the stream
+#### Scenario: Large message with publish on
+- **WHEN** publish is on and an authorized client sends a block field larger than 4 MiB
+- **THEN** the gateway receives and processes it without a size error
+
+#### Scenario: Large message with publish off
+- **WHEN** publish is off and a client sends a message larger than 4 MiB
+- **THEN** the gateway ends the stream with `ResourceExhausted`
