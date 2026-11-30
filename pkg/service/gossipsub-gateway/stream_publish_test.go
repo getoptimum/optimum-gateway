@@ -42,7 +42,7 @@ func TestPublishStreamBlock(t *testing.T) {
 			name: "stale ahead", want: stream.OutcomeStale,
 			block: func(t *testing.T) []byte {
 				t.Helper()
-				return blockAtSlot(t, fixture, chainstate.CurrentSlot(time.Now())+4)
+				return blockAtSlot(t, fixture, chainstate.CurrentSlot(time.Now())+5) // +5: still stale if a slot boundary passes
 			},
 		},
 		{
