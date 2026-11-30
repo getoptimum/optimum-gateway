@@ -17,9 +17,19 @@ const staleSlotThreshold = 3 // max slots behind current before we skip forwardi
 
 const streamDedupTTL = 30 * time.Second // how long a (source, slot, proposer, state_root) key is remembered
 
+type arrivalStatus int
+
+const (
+	arrivalInvalid arrivalStatus = iota
+	arrivalStale
+	arrivalFresh
+)
+
 // processBeaconBlockArrival decodes a beacon block exactly once, hands the
 // observation to the bootstrapper for asynchronous latency telemetry and reports
-// the slot together with whether the block is fresh enough to forward.
+// the slot together with the arrival status (only fresh blocks are forwarded).
+// Health is stamped only for libp2p or for mump2p from another node: our own
+// echo and stream pushes do not prove the network is alive.
 func (s *Service) processBeaconBlockArrival(
 	l logger.AppLogger,
 	topic string,
@@ -28,16 +38,18 @@ func (s *Service) processBeaconBlockArrival(
 	source entities.Source,
 	originGatewayID,
 	upstreamPeerID string,
-) (slot uint64, forward bool) {
-	s.lastBlockReceivedAt.Store(recvAt)
-	telemetry.SetLastBlockReceivedTimestamp(float64(recvAt) / 1000)
+) (slot uint64, status arrivalStatus) {
+	if source == entities.SourceLibP2P || (source == entities.SourceMumP2P && originGatewayID != s.nodeMumP2PStr) {
+		s.lastBlockReceivedAt.Store(recvAt)
+		telemetry.SetLastBlockReceivedTimestamp(float64(recvAt) / 1000)
+	}
 
 	blockDecoded, err := consensus.DecodeBeaconBlockHeader(msg)
 	if err != nil {
 		telemetry.IncreaseBadMessages(source)
 		telemetry.IncParseSSZError(topic, source)
 		l.Error("failed to decode beacon block slot/proposer index", err)
-		return 0, false
+		return 0, arrivalInvalid
 	}
 
 	s.srvBootstrapper.HandleBeaconBlock(source,
@@ -84,9 +96,9 @@ func (s *Service) processBeaconBlockArrival(
 			logger.WithUint64("current_slot", currentSlot),
 			logger.WithUint64("diff", diff),
 		)
-		return blockDecoded.Header.Slot, false
+		return blockDecoded.Header.Slot, arrivalStale
 	}
 
 	l.Info("processing beacon_block", logger.WithString("hmr", time.Now().Format("15:04:05.000000")))
-	return blockDecoded.Header.Slot, true
+	return blockDecoded.Header.Slot, arrivalFresh
 }

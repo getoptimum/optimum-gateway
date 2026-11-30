@@ -1,6 +1,7 @@
 package bootstrapper_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -8,6 +9,8 @@ import (
 
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
 	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
+	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
+	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
 
 func TestRecordMumPublishedAtChanOverflow(t *testing.T) {
@@ -175,4 +178,65 @@ func TestHandleBeaconBlock(t *testing.T) {
 	require.Equal(t, int64(4_000), req.Payload.EthSeenAtMs)
 	require.Equal(t, "upstream-lib-first", req.Payload.EthUpstreamPeerID)
 	require.Zero(t, req.Payload.MumSeenAtMs)
+}
+
+func TestHandleBeaconBlockStreamSource(t *testing.T) {
+	srv, bootstrap, cfg := getTestSrv(t)
+	telemetry.InitMetrics(t.Context(), test_utils.GetClean(t).Log, cfg)
+	streamBefore := firstSeen(t, "blocks_first_seen_stream_total")
+	mumBefore := firstSeen(t, "blocks_first_seen_mump2p_total")
+
+	const pushFirst = uint64(96)
+	srv.HandleBeaconBlock(entities.SourceStream, pushFirst, 5, 512, 1_000, "", "")
+	req := bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, streamBefore+1, firstSeen(t, "blocks_first_seen_stream_total"))
+	require.Equal(t, mumBefore, firstSeen(t, "blocks_first_seen_mump2p_total"))
+	require.Equal(t, pushFirst, req.Payload.BlockSlot)
+	require.Equal(t, int64(1_000), req.Payload.MumSeenAtMs)
+	require.Empty(t, req.Payload.OriginGatewayID)
+	require.Empty(t, req.Payload.UpstreamPeerID)
+
+	// A later mump2p copy keeps the push time and fills the peer fields.
+	srv.HandleBeaconBlock(entities.SourceMumP2P, pushFirst, 5, 512, 2_000, "origin-a", "upstream-a")
+	req = bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, int64(1_000), req.Payload.MumSeenAtMs)
+	require.Equal(t, "origin-a", req.Payload.OriginGatewayID)
+	require.Equal(t, "upstream-a", req.Payload.UpstreamPeerID)
+
+	// A push after a mump2p copy changes nothing.
+	const mumFirst = pushFirst + 1
+	srv.HandleBeaconBlock(entities.SourceMumP2P, mumFirst, 5, 512, 3_000, "origin-b", "upstream-b")
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleBeaconBlock(entities.SourceStream, mumFirst, 5, 512, 4_000, "", "")
+	req = bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, int64(3_000), req.Payload.MumSeenAtMs)
+	require.Equal(t, "origin-b", req.Payload.OriginGatewayID)
+	require.Equal(t, "upstream-b", req.Payload.UpstreamPeerID)
+}
+
+func TestHandleBeaconBlockStreamAfterLibP2P(t *testing.T) {
+	srv, bootstrap, _ := getTestSrv(t)
+
+	const slot = uint64(112)
+	srv.HandleBeaconBlock(entities.SourceLibP2P, slot, 5, 512, 1_000, "", "upstream-lib")
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleBeaconBlock(entities.SourceStream, slot, 5, 512, 2_000, "", "")
+	req := bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, int64(2_000), req.Payload.MumSeenAtMs)
+	require.Empty(t, req.Payload.UpstreamPeerID)
+	require.Equal(t, int64(1_000), req.Payload.EthSeenAtMs)
+}
+
+func firstSeen(t *testing.T, suffix string) float64 {
+	t.Helper()
+	families, err := telemetry.CustomRegistry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if strings.HasSuffix(family.GetName(), suffix) {
+			require.NotEmpty(t, family.Metric)
+			return family.Metric[0].GetCounter().GetValue()
+		}
+	}
+	t.Fatal(suffix + " is not registered")
+	return 0
 }

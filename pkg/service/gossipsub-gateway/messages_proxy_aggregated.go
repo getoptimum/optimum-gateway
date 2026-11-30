@@ -108,7 +108,7 @@ func (s *Service) handleAggregatedMessages(l logger.AppLogger, message *commonen
 				l.Error("failed to validate attestation payload", err)
 				continue
 			}
-			if err := s.publishToCLTopic(topicPayload[i], topic); err != nil {
+			if err := s.publishToCLTopic(topicPayload[i], topic, true); err != nil {
 				telemetry.IncParseSSZError(topic, entities.SourceMumP2P)
 				telemetry.IncreaseBadMessagesToCL()
 				l.Error("failed to publish aggregated message to CL", err)

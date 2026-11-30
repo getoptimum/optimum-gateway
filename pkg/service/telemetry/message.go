@@ -12,8 +12,9 @@ import (
 var (
 	badMessage *prometheus.CounterVec
 
-	badMsgToMum = uint64(0)
-	badMsgToCL  = uint64(0)
+	badMsgToMum    = uint64(0)
+	badMsgToCL     = uint64(0)
+	badMsgToStream = uint64(0)
 )
 
 func initMessageSizeMetrics() {
@@ -31,6 +32,11 @@ func IncreaseBadMessages(source entities.Source) {
 		IncreaseBadMessagesToMum()
 	case entities.SourceLibP2P:
 		IncreaseBadMessagesToCL()
+	case entities.SourceStream:
+		atomic.AddUint64(&badMsgToStream, 1)
+		if enabledMetrics {
+			badMessage.WithLabelValues("stream").Inc()
+		}
 	}
 }
 
@@ -50,6 +56,10 @@ func IncreaseBadMessagesToCL() {
 	if enabledMetrics {
 		badMessage.WithLabelValues("cl").Inc()
 	}
+}
+
+func GetBadMessagesToStream() uint64 {
+	return atomic.LoadUint64(&badMsgToStream)
 }
 
 func GetBadMessagesToCL() uint64 {

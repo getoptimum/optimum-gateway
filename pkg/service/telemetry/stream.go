@@ -14,6 +14,7 @@ var (
 	streamOldestStart   prometheus.Gauge
 	streamHeartbeats    prometheus.Counter
 	streamReauthFailure prometheus.Counter
+	streamPublish       *prometheus.CounterVec
 )
 
 func initStreamMetrics() {
@@ -47,6 +48,16 @@ func initStreamMetrics() {
 		"stream",
 		"Consumer stream re-verifications that failed, meaning the presented token stopped verifying",
 	)
+	streamPublish = commonmetrics.NewCounterVec(
+		"publish_total",
+		"stream",
+		"Consumer stream block pushes by outcome (accepted, duplicate, stale, invalid, denied)",
+		[]string{"outcome"},
+	)
+	// Create every outcome child at init so each series exists at 0.
+	for _, o := range []string{"accepted", "duplicate", "stale", "invalid", "denied"} {
+		streamPublish.WithLabelValues(o)
+	}
 	streamOldestStart = commonmetrics.NewGauge(
 		"oldest_connection_started_seconds",
 		"stream",
@@ -107,10 +118,17 @@ func RecordStreamHeartbeatSent() {
 	}
 }
 
-// RecordStreamReauthFailure counts one failed re-verification. In observe mode
-// this is the only signal that a consumer would have been cut.
+// RecordStreamReauthFailure counts one failed re-verification, which ends the
+// stream.
 func RecordStreamReauthFailure() {
 	if enabledMetrics {
 		streamReauthFailure.Inc()
+	}
+}
+
+// RecordStreamPublish counts one consumer block push by its outcome.
+func RecordStreamPublish(outcome string) {
+	if enabledMetrics {
+		streamPublish.WithLabelValues(outcome).Inc()
 	}
 }

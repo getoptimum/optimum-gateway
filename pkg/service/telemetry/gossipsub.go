@@ -27,6 +27,7 @@ var (
 	// block first-seen race metrics
 	blocksFirstSeenMumP2P prometheus.Counter
 	blocksFirstSeenLibP2P prometheus.Counter
+	blocksFirstSeenStream prometheus.Counter
 	blockArrivalMumP2PMs  prometheus.Histogram
 	blockArrivalLibP2PMs  prometheus.Histogram
 
@@ -92,6 +93,11 @@ func initGatewayMetrics() {
 		"blocks_first_seen_libp2p_total",
 		subsystem,
 		"Number of beacon blocks where libp2p delivered before or equal to mump2p",
+	)
+	blocksFirstSeenStream = commonmetrics.NewCounter(
+		"blocks_first_seen_stream_total",
+		subsystem,
+		"Number of beacon blocks where a stream publish arrived first",
 	)
 	blockArrivalMumP2PMs = commonmetrics.NewSimpleHistogram(
 		"block_arrival_mump2p_ms",
@@ -162,6 +168,8 @@ func IncBlocksFirstSeen(source entities.Source) {
 		blocksFirstSeenMumP2P.Inc()
 	case entities.SourceLibP2P:
 		blocksFirstSeenLibP2P.Inc()
+	case entities.SourceStream:
+		blocksFirstSeenStream.Inc()
 	}
 }
 

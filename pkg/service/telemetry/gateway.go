@@ -25,9 +25,10 @@ var (
 	clWorking  atomic.Int64
 	mumWorking atomic.Int64
 
-	propagationState prometheus.Gauge
-	parseCLErrors    = syncx.NewRWMap[string, uint64]()
-	parseMumErrors   = syncx.NewRWMap[string, uint64]()
+	propagationState  prometheus.Gauge
+	parseCLErrors     = syncx.NewRWMap[string, uint64]()
+	parseMumErrors    = syncx.NewRWMap[string, uint64]()
+	parseStreamErrors = syncx.NewRWMap[string, uint64]()
 )
 
 func initGatewayHealthMetrics() {
@@ -79,6 +80,9 @@ func RecordCLMessageAt() {
 	lastCLMessageAt.Store(time.Now().Unix())
 }
 
+// ResetHealth clears the health timestamps; tests use it to isolate global state.
+func ResetHealth() { lastCLMessageAt.Store(0); lastMumMessageAt.Store(0) }
+
 func RecordMumMessageAt() {
 	lastMumMessageAt.Store(time.Now().Unix())
 }
@@ -105,19 +109,28 @@ func connectionAlive(currentUnix, lastSeenUnix int64) float64 {
 }
 
 func IncParseSSZError(topic string, source entities.Source) {
-	if source == entities.SourceLibP2P {
-		parseCLErrors.Upsert(topic, func(value uint64) uint64 {
-			return value + 1
-		}, 1)
-	} else {
-		parseMumErrors.Upsert(topic, func(value uint64) uint64 {
-			return value + 1
-		}, 1)
+	var errs *syncx.RWMap[string, uint64]
+	switch source {
+	case entities.SourceLibP2P:
+		errs = parseCLErrors
+	case entities.SourceMumP2P:
+		errs = parseMumErrors
+	case entities.SourceStream:
+		errs = parseStreamErrors
+	default:
+		return
 	}
+	errs.Upsert(topic, func(value uint64) uint64 {
+		return value + 1
+	}, 1)
 }
 
 func GetCLSSZErrors() map[string]uint64 {
 	return parseCLErrors.LoadAllAndErase()
+}
+
+func GetStreamSSZErrors() map[string]uint64 {
+	return parseStreamErrors.LoadAllAndErase()
 }
 
 func GetMumSSZErrors() map[string]uint64 {

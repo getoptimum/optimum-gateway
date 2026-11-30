@@ -46,10 +46,8 @@ type Config struct {
 	// HeartbeatInterval paces the liveness frame each transport emits from its
 	// own send loop. Zero disables it.
 	HeartbeatInterval time.Duration
-	// ReauthMode is off, observe or enforce. Re-auth re-verifies the token the
-	// connection last presented, so an expired one fails on its own.
-	ReauthMode string
-	// ReauthInterval paces that re-verification.
+	// ReauthInterval paces re-verification of the last accepted token, so an
+	// expired one fails on its own.
 	ReauthInterval time.Duration
 	// KeepaliveMinTime is the shortest client ping interval the gRPC server
 	// tolerates; the library default of 5m rejects any useful rate.
@@ -123,7 +121,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 
 	// Authenticate before the upgrade: a rejected consumer is never subscribed.
 	token := bearerToken(r)
-	subject, err := s.auth.Authenticate(token)
+	id, err := s.auth.Authenticate(token) // WS only reads; id.CanPublish is for gRPC
 	if err != nil {
 		telemetry.RecordStreamAuthFailure()
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -132,6 +130,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 
 	// Enforce caps before the upgrade too, so a rejected connection allocates
 	// no subscriber.
+	subject := id.Subject
 	release, ok := s.limiter.acquire(subject)
 	if !ok {
 		http.Error(w, "too many connections", http.StatusServiceUnavailable)
@@ -166,10 +165,21 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 		return conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
 
-	// Read pump: refreshes the idle deadline, forwards a refreshed token, and
-	// closes done on a read error. Read-only in every other sense.
+	auth := &connAuth{auth: s.auth, log: s.log, subject: subject}
+	auth.token.Store(&token)
+
+	// closeAuth says why: a weeks-long consumer must tell an auth cut from a
+	// dead network. The only close frame we send.
+	closeAuth := func(reason string) {
+		_ = conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason),
+			time.Now().Add(writeWait))
+	}
+
+	// Read pump: refreshes the idle deadline, verifies a refreshed token and
+	// stores it, and closes done on a read error or a failed refresh. A
+	// WriteControl is safe beside the send loop's writes.
 	done := make(chan struct{})
-	refresh := make(chan string, 1)
 	go func() {
 		defer close(done)
 		for {
@@ -183,7 +193,10 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 			if json.Unmarshal(msg, &m) != nil || m.Token == "" {
 				continue
 			}
-			offerLatest(refresh, m.Token)
+			if !auth.refresh(m.Token) {
+				closeAuth("token refresh rejected")
+				return
+			}
 		}
 	}()
 
@@ -192,10 +205,9 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 	hb, hbC := optionalTicker(s.cfg.HeartbeatInterval)
 	defer stopTicker(hb)
 
-	ra, raC := optionalTicker(s.cfg.reauthInterval())
+	ra, raC := optionalTicker(s.cfg.ReauthInterval)
 	defer stopTicker(ra)
 
-	auth := connAuth{cfg: &s.cfg, auth: s.auth, log: s.log, subject: subject}
 	var live livenessState
 	var lastDropped uint64
 	for {
@@ -219,17 +231,9 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 			}
 			live.observe(ev.Slot)
 			telemetry.RecordStreamEventSent()
-		case t := <-refresh:
-			if auth.accept(t) {
-				token = t
-			}
 		case <-raC:
-			if auth.reverify(token) {
-				// Say why: a weeks-long consumer must tell an auth cut from a
-				// dead network. The only close frame we send.
-				_ = conn.WriteControl(websocket.CloseMessage,
-					websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "token expired, refresh required"),
-					time.Now().Add(writeWait))
+			if auth.reverify() {
+				closeAuth("token expired, refresh required")
 				return
 			}
 		case <-hbC:
