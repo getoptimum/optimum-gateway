@@ -32,22 +32,14 @@ var (
 	confFile = flag.String("config", "config/app_conf.yml", "Path to the configuration file (YAML format). If not provided, environment variables will be used.")
 )
 
-// lateWriter discards writes until an underlying writer is attached via set.
-// Used so Loki is only constructed and attached after the initial JWT mint
-// succeeds, without rebuilding the process logger.
-type lateWriter struct {
-	w atomic.Pointer[io.Writer]
-}
+// lateLokiWriter discards writes until a LokiWriter is stored after auth succeeds.
+type lateLokiWriter struct{ atomic.Pointer[telemetry.LokiWriter] }
 
-func (l *lateWriter) Write(p []byte) (int, error) {
-	if wp := l.w.Load(); wp != nil {
-		return (*wp).Write(p)
+func (l *lateLokiWriter) Write(p []byte) (int, error) {
+	if w := l.Load(); w != nil {
+		return w.Write(p)
 	}
 	return len(p), nil
-}
-
-func (l *lateWriter) set(w io.Writer) {
-	l.w.Store(&w)
 }
 
 func main() {
@@ -66,9 +58,9 @@ func main() {
 		defer rotatingFile.Close()
 	}
 
-	var lokiSink *lateWriter
+	var lokiSink *lateLokiWriter
 	if appConf.RemotePushEnable {
-		lokiSink = &lateWriter{}
+		lokiSink = &lateLokiWriter{}
 		writers = append(writers, lokiSink)
 	}
 
@@ -110,15 +102,13 @@ func main() {
 	// push depends on the Prometheus registry initialized by InitMetrics.
 	// Only construct and attach Loki after the initial JWT mint has succeeded.
 	var lokiWriter *telemetry.LokiWriter
-	if appConf.RemotePushEnable {
-		if authMgr.IsEnabled() {
-			// operator_id comes from the /auth/token response body, not the JWT.
-			// Use a stdout-only logger for Loki's own error logs to avoid write recursion.
-			lokiWriter = telemetry.NewLokiWriter(appConf, authMgr.OperatorID(), logger.NewAppSLogger(logger.LogMode(appConf.LogLevel)))
-			lokiSink.set(lokiWriter)
-		} else {
-			l.Info("remote_push_enable is true but auth is disabled — loki push disabled")
-		}
+	if appConf.RemotePushEnable && authMgr.IsEnabled() {
+		// operator_id comes from the /auth/token response body, not the JWT.
+		// Use a stdout-only logger for Loki's own error logs to avoid write recursion.
+		lokiWriter = telemetry.NewLokiWriter(appConf, authMgr.OperatorID(), logger.NewAppSLogger(logger.LogMode(appConf.LogLevel)))
+		lokiSink.Store(lokiWriter)
+	} else if appConf.RemotePushEnable {
+		l.Info("remote_push_enable is true but auth is disabled — loki push disabled")
 	}
 	if err = appConf.InitRuntime(ctx, l, chainID, gatewayID, gatewayType, orgID, authMgr.DynamicConfigToken); err != nil {
 		l.Fatal("unable to initialize runtime", err)
