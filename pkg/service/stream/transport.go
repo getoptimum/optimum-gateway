@@ -98,8 +98,10 @@ func (c *connAuth) refresh(candidate string) bool {
 // reverify re-checks the latest accepted token and reports whether to cut the
 // stream. The verifier checks exp, so expiry needs no tracking here.
 func (c *connAuth) reverify() (cut bool) {
-	_, err := c.auth.Authenticate(*c.token.Load())
-	if err == nil {
+	tok := c.token.Load()
+	_, err := c.auth.Authenticate(*tok)
+	// A refresh that landed during the check wins; the next tick verifies it.
+	if err == nil || c.token.Load() != tok {
 		return false
 	}
 	telemetry.RecordStreamReauthFailure()
