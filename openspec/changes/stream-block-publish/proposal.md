@@ -3,10 +3,10 @@
 ## Why
 
 The consumer block stream (ADR-0011) is read-only: a client can observe beacon
-blocks but cannot hand one to the gateway. A trusted client may obtain a beacon
-block elsewhere, and the gateway should relay that block to its consensus
-client (CL) and to mump2p the same way it relays blocks from either network
-today.
+blocks but cannot hand one to the gateway. An internal company application
+running in the same container may obtain a beacon block first, and the gateway
+should relay that block to its consensus client (CL) and to mump2p the same way
+it relays blocks from either network today.
 
 Stream re-authentication ships in the transitional `observe` mode, which keeps
 a stream open after its token stops verifying. Revocation lag is then bounded
@@ -21,32 +21,37 @@ path makes the gap worse, so this change closes it.
   payload `snappy(SSZ(SignedBeaconBlock))`, bytes only. WebSocket stays
   read-only.
 - New block source `stream`. A pushed block passes the same filters as a block
-  from the CL or mump2p: it runs through the existing arrival path (decode,
-  stream emit, stale check, dedup) and is published to mump2p and, through the
-  existing CL forwarding gates, to the CL.
-- Push is allowed only when all hold: the new config flag
-  `stream_publish_enable` is on, stream auth is on, the current token carries
-  the new `scope` grant `stream:publish`, and the token has not expired. A push
-  with an expired token closes the stream with `Unauthenticated`; any other
-  denied push closes it with `PermissionDenied`.
-- `stream_publish_enable` cannot be combined with `stream_only`: push targets
-  the CL, and `stream_only` has no CL host.
+  from the CL or mump2p (decode, stale check, dedup), is emitted to stream
+  subscribers, is reported to the bootstrapper with its arrival time recorded
+  as the mump2p time, and is published to mump2p and, through the existing CL
+  forwarding gates, to the CL.
+- A pushed block never affects health: not the last-block age, not
+  `cl_health`, not `mump2p_health`. Self-messages echoed back by the local
+  mump2p node stop feeding health too.
+- Push is allowed only when all hold: `stream_publish_enable` is on, stream
+  auth is on, and the current token verifies at push time, carries the new
+  `scope` grant `stream:publish`, and has a `chain_id` equal to the gateway's
+  chain. A token that fails verification ends the stream with
+  `Unauthenticated`; any other denied push ends it with `PermissionDenied`.
+- `stream_publish_enable` requires `stream_enable`, `stream_require_auth`, a
+  loopback `stream_grpc_addr`, and `stream_only` off (push targets the CL, and
+  `stream_only` has no CL host).
+- The gRPC server authenticates from metadata and admits the connection before
+  it reads the first message, and raises its receive limit above the largest
+  gossip block.
 - **BREAKING** (config and read path): `stream_reauth_mode` is removed. With
   stream auth on, the gateway re-verifies the presented token every
   `stream_reauth_interval_sec`, and any failure ends the stream (gRPC
-  `Unauthenticated`, WebSocket close `1008`). Keeping the token fresh is the
-  client's job. An old config that still sets the key loads without error and
-  gets the new behavior.
-- The stream verifier starts reading the `scope` claim of `aud=stream` tokens.
-  Reading the stream still needs no grant.
-- No per-block acknowledgement. A new metric counts each push outcome, and the
-  publish result per target network (CL, mump2p).
-- Every telemetry function that switches on the block source gains a `stream`
-  branch. Pushed blocks do not feed the gateway's own liveness signal (health
-  check, last-block timestamp) or the centralized latency record.
-- The gRPC server raises its receive limit above the largest gossip block.
+  `Unauthenticated`, WebSocket close `1008`). A refresh that fails verification
+  also ends the stream. Keeping the token fresh is the client's job. An old
+  config that still sets the key loads without error and gets the new
+  behavior.
+- No per-block acknowledgement. A new metric `stream_publish_total{outcome}`
+  counts each push.
+- Telemetry that splits beacon-block events by source gains a `stream` label,
+  including parse errors and first-seen.
 - **BREAKING** (internal API only): `stream.ConsumerAuthenticator.Authenticate`
-  returns the verified claims needed for the push check, not just the subject.
+  returns an identity with the push right, not just the subject.
 
 ## Capabilities
 
@@ -56,23 +61,23 @@ path makes the gap worse, so this change closes it.
 
 ### Modified Capabilities
 
-None. No main specs exist yet under `openspec/specs/`. The re-auth rule for the
-read path is stated as a requirement of this change's spec.
+None. No main specs exist yet under `openspec/specs/`. The re-auth and health
+rules for the read path are stated as requirements of this change's spec.
 
 ## Impact
 
 - Code: `pkg/service/stream` (gRPC server, WS server, auth, `transport.go`
-  re-auth), `pkg/service/gossipsub-gateway`
-  (push entry point, arrival path), `pkg/service/bootstrapper`, `pkg/entities`
-  (`SourceStream`), `pkg/service/telemetry`, `pkg/config`, `cmd/main.go`
-  (wiring order).
+  re-auth), `pkg/service/gossipsub-gateway` (push entry point, arrival path,
+  health inputs), `pkg/service/bootstrapper`, `pkg/entities` (`SourceStream`),
+  `pkg/service/auth_token`, `pkg/service/telemetry`, `pkg/config`,
+  `cmd/main.go` (wiring and shutdown order).
 - API: `proto/.../stream/v1/stream.proto` gains a block field on
-  `SubscribeRequest`; regenerated `stream.pb.go`. Existing clients are
-  unaffected.
+  `SubscribeRequest` and an updated RPC comment; regenerated `stream.pb.go`.
+  Existing clients are unaffected on the wire.
 - Dependency: `optimum-common` gains `GrantStreamPublish = "stream:publish"`
   (can start as a local constant until released).
 - External: the auth service must mint `aud=stream` tokens with
-  `scope: "stream:publish"` for clients allowed to push.
+  `scope: "stream:publish"` and a `chain_id` for internal pushers only.
 - Config: `stream_reauth_mode` / `OPT_STREAM_REAUTH_MODE` is removed from
   `AppConfig`, its validation, and `config/sample.app_conf.yml`.
 - Docs: ADR-0011 is amended — the "consumer write path" non-goal is lifted, the
