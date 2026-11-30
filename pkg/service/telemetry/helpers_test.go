@@ -30,6 +30,7 @@ func initTestMetricsRegistry(t *testing.T, initFns ...func()) *prometheus.Regist
 	prevEnabled := enabledMetrics
 	prevBadMsgToMum := atomic.LoadUint64(&badMsgToMum)
 	prevBadMsgToCL := atomic.LoadUint64(&badMsgToCL)
+	prevBadMsgToStream := atomic.LoadUint64(&badMsgToStream)
 	prevLastCL := lastCLMessageAt.Load()
 	prevLastMum := lastMumMessageAt.Load()
 	prevCLWorking := clWorking.Load()
@@ -48,6 +49,7 @@ func initTestMetricsRegistry(t *testing.T, initFns ...func()) *prometheus.Regist
 
 	atomic.StoreUint64(&badMsgToMum, 0)
 	atomic.StoreUint64(&badMsgToCL, 0)
+	atomic.StoreUint64(&badMsgToStream, 0)
 	lastCLMessageAt.Store(0)
 	lastMumMessageAt.Store(0)
 	clWorking.Store(0)
@@ -69,6 +71,7 @@ func initTestMetricsRegistry(t *testing.T, initFns ...func()) *prometheus.Regist
 		enabledMetrics = prevEnabled
 		atomic.StoreUint64(&badMsgToMum, prevBadMsgToMum)
 		atomic.StoreUint64(&badMsgToCL, prevBadMsgToCL)
+		atomic.StoreUint64(&badMsgToStream, prevBadMsgToStream)
 		lastCLMessageAt.Store(prevLastCL)
 		lastMumMessageAt.Store(prevLastMum)
 		clWorking.Store(prevCLWorking)

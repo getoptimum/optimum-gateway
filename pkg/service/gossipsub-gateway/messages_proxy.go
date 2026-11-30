@@ -8,7 +8,9 @@ import (
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/topics"
+	"github.com/getoptimum/optimum-gateway/pkg/service/stream"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
+	"github.com/getoptimum/optimum-gateway/pkg/utils"
 )
 
 // handleMessagesFromCL fetches messages from CL client and passes to mump2p nodes
@@ -37,8 +39,8 @@ func (s *Service) handleMessagesFromCL() {
 }
 
 func (s *Service) processCLBeaconBlock(l logger.AppLogger, msg *entities.CLMessage) {
-	slot, forward := s.processBeaconBlockArrival(l, msg.Topic, msg.Message, time.Now().UnixMilli(), entities.SourceLibP2P, "", msg.ReceivedFrom)
-	if !forward {
+	slot, status := s.processBeaconBlockArrival(l, msg.Topic, msg.Message, time.Now().UnixMilli(), entities.SourceLibP2P, "", msg.ReceivedFrom)
+	if status != arrivalFresh {
 		return
 	}
 	// record arrival before dedup so latency is captured even if mump2p delivered it first
@@ -48,20 +50,56 @@ func (s *Service) processCLBeaconBlock(l logger.AppLogger, msg *entities.CLMessa
 	if s.nodeMumP2P == nil {
 		return
 	}
+	s.publishToMum(l, msg.Topic, msg.Message, slot)
+}
+
+func (s *Service) publishToMum(l logger.AppLogger, topic string, data []byte, slot uint64) {
 	publishedAt := time.Now().UnixMilli()
-	if err := s.nodeMumP2P.PublishMessage(s.ctx, msg.Topic, msg.Message); err != nil {
+	if err := s.nodeMumP2P.PublishMessage(s.ctx, topic, data); err != nil {
 		telemetry.IncreaseBadMessagesToMum()
 		l.Error("failed to publish message to mump2p node", err)
 		return
 	}
 	// Count only messages actually published.
-	telemetry.MumP2PTotalMessagesInc(msg.Topic)
-	s.statSendMum.Upsert(msg.Topic, func(curVal int) int {
+	telemetry.MumP2PTotalMessagesInc(topic)
+	s.statSendMum.Upsert(topic, func(curVal int) int {
 		return curVal + 1
 	}, 1)
 	if slot > 0 {
 		s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
 	}
+}
+
+// PublishStreamBlock publishes a block pushed over the stream API to mump2p and,
+// when allowed, to the CL. Publish errors are logged and counted; the outcome stays accepted.
+func (s *Service) PublishStreamBlock(data []byte) stream.Outcome {
+	topic := topics.BuildFullTopic(s.srvForkMgr.ActiveDigest(), utils.BeaconBlockBase)
+	l := s.log.With(
+		logger.WithString("source", entities.SourceStream.String()),
+		logger.WithString("topic", topic),
+		logger.WithInt("size", len(data)),
+	)
+	slot, status := s.processBeaconBlockArrival(l, topic, data, time.Now().UnixMilli(), entities.SourceStream, "", "")
+	switch status {
+	case arrivalInvalid:
+		return stream.OutcomeInvalid
+	case arrivalStale:
+		return stream.OutcomeStale
+	}
+	if s.isDuplicateMessage(data) {
+		return stream.OutcomeDuplicate
+	}
+	if s.nodeMumP2P != nil {
+		s.publishToMum(l, topic, data, slot)
+	}
+	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, data) {
+		return stream.OutcomeAccepted
+	}
+	if err := s.publishToCLTopic(data, topic, false); err != nil {
+		telemetry.IncreaseBadMessagesToCL()
+		l.Error("failed to publish streamed block to CL", err)
+	}
+	return stream.OutcomeAccepted
 }
 
 func (s *Service) processCLAttestation(l logger.AppLogger, msg *entities.CLMessage, meta *topics.TopicMeta) {
@@ -83,7 +121,9 @@ func (s *Service) handleMessagesFromMumP2PNode() {
 			continue
 		}
 		start := time.Now()
-		telemetry.RecordMumMessageAt()
+		if msg.SourceNodeID != s.nodeMumP2PStr { // an echo of our own publish does not prove mump2p is alive
+			telemetry.RecordMumMessageAt()
+		}
 		l := s.log.With(
 			logger.WithTopic(msg.Topic),
 			logger.WithInt("size", len(msg.Message)),
@@ -107,9 +147,9 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 	// nobody sends it back (we already have it) and we lose the propagation latency sample.
 	var slot uint64
 	if meta.IsBeaconBlock() {
-		var forward bool
-		slot, forward = s.processBeaconBlockArrival(l, msg.Topic, msg.Message, time.Now().UnixMilli(), entities.SourceMumP2P, msg.SourceNodeID, msg.UpstreamPeerID)
-		if !forward {
+		var status arrivalStatus
+		slot, status = s.processBeaconBlockArrival(l, msg.Topic, msg.Message, time.Now().UnixMilli(), entities.SourceMumP2P, msg.SourceNodeID, msg.UpstreamPeerID)
+		if status != arrivalFresh {
 			return
 		}
 	}
@@ -136,7 +176,7 @@ func (s *Service) processMumP2PBeaconBlock(l logger.AppLogger, msg *commonentiti
 	if !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, msg.Message) {
 		return
 	}
-	if err := s.publishToCLTopic(msg.Message, msg.Topic); err != nil {
+	if err := s.publishToCLTopic(msg.Message, msg.Topic, true); err != nil {
 		telemetry.IncParseSSZError(msg.Topic, entities.SourceMumP2P)
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish message to CL", err)
@@ -154,7 +194,8 @@ func (s *Service) propagationDisabled(l logger.AppLogger) bool {
 	return !enabled
 }
 
-func (s *Service) publishToCLTopic(data []byte, topic string) error {
+// publishToCLTopic publishes to a subscribed CL topic; recordHealth stamps cl_health after a real publish.
+func (s *Service) publishToCLTopic(data []byte, topic string, recordHealth bool) error {
 	tp, ok := s.libP2PTopics.Load(topic)
 	if !ok {
 		return nil
@@ -162,7 +203,9 @@ func (s *Service) publishToCLTopic(data []byte, topic string) error {
 	if err := tp.Publish(s.ctx, data); err != nil {
 		return err
 	}
-	telemetry.RecordCLMessageAt()
+	if recordHealth {
+		telemetry.RecordCLMessageAt()
+	}
 	telemetry.CLTotalMessagesInc(topic)
 	s.statSendLib.Upsert(topic, func(curVal int) int {
 		return curVal + 1

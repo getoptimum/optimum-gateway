@@ -179,7 +179,15 @@ func main() {
 	var hub *streamhub.Service
 	if appConf.StreamEnable {
 		hub = streamhub.New()
-		authenticator := stream.NewConsumerAuthenticator(authMgr, appConf.StreamRequireAuth)
+	}
+
+	srvGateway, err := gateway.NewService(ctx, l, appConf, srvMessageRouter, authMgr, gateway.WithStreamHub(hub))
+	if err != nil {
+		l.Fatal("unable to initialize gossipsub gateway", err)
+	}
+	// The authenticator needs the app chain, which the gateway's fork manager owns.
+	if hub != nil {
+		authenticator := stream.NewConsumerAuthenticator(authMgr, srvGateway.GetForkDigestManager().AppChain(), appConf.StreamRequireAuth)
 		// One limiter across both transports keeps the caps global, not
 		// per-transport; config validation guarantees the caps are > 0.
 		limiter := stream.NewConnLimiter(appConf.StreamMaxConns, appConf.StreamMaxConnsPerSub)
@@ -192,20 +200,20 @@ func main() {
 			BufferSize:        appConf.StreamBufferSize,
 			HeartbeatInterval: time.Duration(appConf.StreamHeartbeatIntervalSec) * time.Second,
 			KeepaliveMinTime:  time.Duration(appConf.StreamKeepaliveMinTimeSec) * time.Second,
-			ReauthMode:        appConf.StreamReauthMode,
 			ReauthInterval:    time.Duration(appConf.StreamReauthIntervalSec) * time.Second,
 			Limiter:           limiter,
 		}
 		streamCfg.Addr = appConf.StreamAddr
 		streamServer = stream.NewServer(hub, authenticator, &streamCfg, l)
 		streamCfg.Addr = appConf.StreamGRPCAddr
-		streamGRPCServer = stream.NewGRPCServer(hub, authenticator, &streamCfg, l)
+		// Interface var, not *gateway.Service: nil disables publishing.
+		var publisher stream.BlockPublisher
+		if appConf.StreamPublishEnable {
+			publisher = srvGateway
+		}
+		streamGRPCServer = stream.NewGRPCServer(hub, authenticator, &streamCfg, l, publisher)
 	}
 
-	srvGateway, err := gateway.NewService(ctx, l, appConf, srvMessageRouter, authMgr, gateway.WithStreamHub(hub))
-	if err != nil {
-		l.Fatal("unable to initialize gossipsub gateway", err)
-	}
 	if err = srvGateway.Run(); err != nil {
 		l.Fatal("failed to run service", err)
 	}

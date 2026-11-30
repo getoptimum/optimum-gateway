@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/getoptimum/optimum-common/pkg/logger"
+	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	streamv1 "github.com/getoptimum/optimum-gateway/pkg/service/stream/v1"
 	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
@@ -24,12 +25,13 @@ import (
 // reusing the hub, authenticator, and connection caps of the WS transport.
 type GRPCServer struct {
 	streamv1.UnimplementedBlockStreamServiceServer
-	hub     *streamhub.Service
-	auth    ConsumerAuthenticator
-	cfg     Config
-	log     logger.AppLogger
-	limiter *ConnLimiter
-	grpcSrv *grpc.Server
+	hub       *streamhub.Service
+	auth      ConsumerAuthenticator
+	cfg       Config
+	log       logger.AppLogger
+	limiter   *ConnLimiter
+	publisher BlockPublisher // nil = publish off
+	grpcSrv   *grpc.Server
 }
 
 // maxConcurrentStreams bounds Subscribe streams per connection. The caps run
@@ -38,25 +40,33 @@ const maxConcurrentStreams = 256
 
 // NewGRPCServer builds the consumer gRPC server. It does not start listening;
 // call Run.
-func NewGRPCServer(hub *streamhub.Service, auth ConsumerAuthenticator, cfg *Config, log logger.AppLogger) *GRPCServer {
+func NewGRPCServer(hub *streamhub.Service, auth ConsumerAuthenticator, cfg *Config, log logger.AppLogger, publisher BlockPublisher) *GRPCServer {
 	conf := withDefaults(cfg)
+	opts := []grpc.ServerOption{
+		// Reap dead peers on the WS clock; the gRPC default is a 2h ping.
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: pingPeriod, Timeout: writeWait}),
+		// The defaults, MinTime 5m and PermitWithoutStream false, GOAWAY
+		// any consumer that pings usefully while this server pings at 54s.
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime:             conf.KeepaliveMinTime,
+			PermitWithoutStream: true,
+		}),
+		grpc.MaxConcurrentStreams(maxConcurrentStreams),
+	}
+	// A nil publisher means publish is off (main.go passes nil then): keep the
+	// 4 MiB default so a read-only listener gains no larger messages (ADR-0011).
+	// The extra 64 KiB covers protobuf framing and a JWT in the same message.
+	if publisher != nil {
+		opts = append(opts, grpc.MaxRecvMsgSize(consensus.MaxCompressedGossipSize()+64<<10))
+	}
 	g := &GRPCServer{
-		hub:     hub,
-		auth:    auth,
-		cfg:     conf,
-		log:     log.With(logger.WithService("stream-grpc")),
-		limiter: conf.Limiter,
-		grpcSrv: grpc.NewServer(
-			// Reap dead peers on the WS clock; the gRPC default is a 2h ping.
-			grpc.KeepaliveParams(keepalive.ServerParameters{Time: pingPeriod, Timeout: writeWait}),
-			// The defaults, MinTime 5m and PermitWithoutStream false, GOAWAY
-			// any consumer that pings usefully while this server pings at 54s.
-			grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
-				MinTime:             conf.KeepaliveMinTime,
-				PermitWithoutStream: true,
-			}),
-			grpc.MaxConcurrentStreams(maxConcurrentStreams),
-		),
+		hub:       hub,
+		auth:      auth,
+		cfg:       conf,
+		log:       log.With(logger.WithService("stream-grpc")),
+		limiter:   conf.Limiter,
+		publisher: publisher,
+		grpcSrv:   grpc.NewServer(opts...),
 	}
 	streamv1.RegisterBlockStreamServiceServer(g.grpcSrv, g)
 	return g
@@ -77,9 +87,25 @@ func (g *GRPCServer) Run() error {
 // does not block on long-lived consumers.
 func (g *GRPCServer) Stop() { g.grpcSrv.Stop() }
 
-// Subscribe serves the consumer block stream. The client stream is only a
-// token channel; the proto carries the contract.
+// Subscribe serves the consumer block stream. The client stream carries
+// refreshed tokens and, for authorized pushers, blocks; the proto carries the
+// contract.
 func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv1.BlockEvent]) error {
+	ctx := stream.Context()
+	// Metadata is the only source of the first token; auth and the connection
+	// caps run before reading anything from the client.
+	token := metadataToken(ctx)
+	id, err := g.auth.Authenticate(token)
+	if err != nil {
+		telemetry.RecordStreamAuthFailure()
+		return status.Error(codes.Unauthenticated, "unauthorized")
+	}
+	release, ok := g.limiter.acquire(id.Subject)
+	if !ok {
+		return status.Error(codes.ResourceExhausted, "too many connections")
+	}
+	defer release()
+
 	req, err := stream.Recv()
 	if err != nil {
 		if errors.Is(err, io.EOF) {
@@ -87,6 +113,9 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 			return status.Error(codes.InvalidArgument, "no subscribe request received")
 		}
 		return err
+	}
+	if len(req.GetBlock()) > 0 {
+		return status.Error(codes.InvalidArgument, "block is not allowed on the first message")
 	}
 	mode, ok := normalizeMode(req.GetMode())
 	if !ok {
@@ -96,42 +125,29 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 		return status.Error(codes.InvalidArgument, "unsupported topics")
 	}
 
-	ctx := stream.Context()
-	// The first token still comes from the header, so nothing changes for a
-	// consumer that never refreshes.
-	token := metadataToken(ctx)
-	subject, err := g.auth.Authenticate(token)
-	if err != nil {
-		telemetry.RecordStreamAuthFailure()
-		return status.Error(codes.Unauthenticated, "unauthorized")
-	}
-	release, ok := g.limiter.acquire(subject)
-	if !ok {
-		return status.Error(codes.ResourceExhausted, "too many connections")
-	}
-	defer release()
-
 	sub := g.hub.Subscribe(g.cfg.BufferSize)
 	defer sub.Close()
 
-	// Refreshed tokens arrive on their own goroutine because Recv blocks, but
-	// they are applied on the send loop, which stays the only writer.
-	refresh := make(chan string, 1)
-	go recvTokens(stream, refresh)
+	// Recv blocks, so client messages are read on their own goroutine. A
+	// rejected refresh or push cancels the stream with the status as the cause.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	auth := &connAuth{auth: g.auth, log: g.log, subject: id.Subject}
+	auth.token.Store(&token)
+	go recvLoop(stream, auth, g.publisher, cancel)
 
 	hb, hbC := optionalTicker(g.cfg.HeartbeatInterval)
 	defer stopTicker(hb)
-	ra, raC := optionalTicker(g.cfg.reauthInterval())
+	ra, raC := optionalTicker(g.cfg.ReauthInterval)
 	defer stopTicker(ra)
 
-	auth := connAuth{cfg: &g.cfg, auth: g.auth, log: g.log, subject: subject}
 	var live livenessState
 	raw := mode == modeRaw
 	var lastDropped uint64
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return context.Cause(ctx)
 		case ev, ok := <-sub.Events():
 			if !ok {
 				return nil
@@ -148,12 +164,8 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 			}
 			live.observe(ev.Slot)
 			telemetry.RecordStreamEventSent()
-		case t := <-refresh:
-			if auth.accept(t) {
-				token = t
-			}
 		case <-raC:
-			if auth.reverify(token) {
+			if auth.reverify() {
 				return status.Error(codes.Unauthenticated, "token expired, refresh required")
 			}
 		case <-hbC:
@@ -169,17 +181,43 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 	}
 }
 
-// recvTokens forwards refreshed tokens until the client stops sending. io.EOF
-// is the normal end for a consumer that half-closes and never refreshes.
-func recvTokens(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv1.BlockEvent], out chan string) {
+// recvLoop reads client messages until Recv fails; a half-close or a dead
+// stream just ends it and the send loop carries on. A message may carry a
+// refreshed token, a block, or both; the refresh is applied first.
+func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv1.BlockEvent], auth *connAuth, publisher BlockPublisher, cancel context.CancelCauseFunc) {
 	for {
 		m, err := stream.Recv()
 		if err != nil {
 			return
 		}
-		if t := m.GetToken(); t != "" {
-			offerLatest(out, t)
+		push := len(m.GetBlock()) > 0
+		if t := m.GetToken(); t != "" && !auth.refresh(t) {
+			if push {
+				telemetry.RecordStreamPublish(string(OutcomeDenied))
+			}
+			cancel(status.Error(codes.Unauthenticated, "token refresh rejected"))
+			return
 		}
+		if !push {
+			continue
+		}
+		// Re-verify the stored token on every push: CanPublish comes from this
+		// fresh result, so a revoked token or a downgraded grant is caught here.
+		id, err := auth.auth.Authenticate(*auth.token.Load())
+		if err != nil || publisher == nil || !id.CanPublish {
+			denial, reason := status.Error(codes.PermissionDenied, "publish not permitted"), "token lacks publish right"
+			switch {
+			case err != nil:
+				denial, reason = status.Error(codes.Unauthenticated, "token no longer verifies"), "token no longer verifies"
+			case publisher == nil:
+				reason = "publish disabled"
+			}
+			telemetry.RecordStreamPublish(string(OutcomeDenied))
+			auth.log.Error("closing consumer stream, push denied", err, logger.WithString("subject", auth.subject), logger.WithString("reason", reason))
+			cancel(denial)
+			return
+		}
+		telemetry.RecordStreamPublish(string(publisher.PublishStreamBlock(m.GetBlock())))
 	}
 }
 

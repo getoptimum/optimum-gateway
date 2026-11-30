@@ -3,27 +3,37 @@ package stream
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/getoptimum/optimum-common/pkg/logger"
+	"github.com/getoptimum/optimum-gateway/pkg/config"
+	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 )
 
 // revocableAuth authenticates until revoked, which is what expiry looks like
 // to a handler without depending on the verifier's 30s clock skew.
 type revocableAuth struct{ revoked atomic.Bool }
 
-func (a *revocableAuth) Authenticate(string) (string, error) {
+func (a *revocableAuth) Authenticate(string) (Identity, error) {
 	if a.revoked.Load() {
-		return "", errors.New("token no longer valid")
+		return Identity{}, errors.New("token no longer valid")
 	}
-	return testSubject, nil
+	return Identity{Subject: testSubject}, nil
 }
 
 // testSubject is the consumer identity the stub authenticators return.
-const testSubject = "sub-1"
+const (
+	testSubject = "sub-1"
+	testTok1    = "tok-1"
+	testTok2    = "tok-2"
+)
 
 // subjectAuth maps opaque tokens to subjects and can revoke them individually,
 // which is what lets a test observe which token a connection actually holds.
@@ -32,24 +42,31 @@ type subjectAuth struct {
 	subjects map[string]string
 	revoked  map[string]bool
 	calls    map[string]int
+	grants   map[string]bool // tokens that carry CanPublish
 }
 
 func newSubjectAuth(subjects map[string]string) *subjectAuth {
-	return &subjectAuth{subjects: subjects, revoked: map[string]bool{}, calls: map[string]int{}}
+	return &subjectAuth{subjects: subjects, revoked: map[string]bool{}, calls: map[string]int{}, grants: map[string]bool{}}
 }
 
-func (a *subjectAuth) Authenticate(token string) (string, error) {
+func (a *subjectAuth) Authenticate(token string) (Identity, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls[token]++
 	if a.revoked[token] {
-		return "", errors.New("token revoked")
+		return Identity{}, errors.New("token revoked")
 	}
 	subject, ok := a.subjects[token]
 	if !ok {
-		return "", errors.New("unknown token")
+		return Identity{}, errors.New("unknown token")
 	}
-	return subject, nil
+	return Identity{Subject: subject, CanPublish: a.grants[token]}, nil
+}
+
+func (a *subjectAuth) grant(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.grants[token] = true
 }
 
 func (a *subjectAuth) revoke(token string) {
@@ -74,3 +91,53 @@ func (a *subjectAuth) authenticated(token string) int {
 	defer a.mu.Unlock()
 	return a.calls[token]
 }
+
+// initTestMetrics enables metrics; InitMetrics runs once per process.
+func initTestMetrics(t *testing.T) {
+	t.Helper()
+	telemetry.InitMetrics(t.Context(), logger.NewAppSLogger(logger.Debug), &config.AppConfig{TelemetryNamespace: "test"})
+}
+
+// streamPublishCount reads
+// stream_publish_total for one outcome label, or the sum over all outcomes when
+// outcome is "". Compare before and after: the registry is process-wide. A
+// missing series counts as 0.
+func streamPublishCount(t *testing.T, outcome Outcome) float64 {
+	t.Helper()
+	initTestMetrics(t)
+	families, err := telemetry.CustomRegistry.Gather()
+	require.NoError(t, err)
+	var total float64
+	for _, f := range families {
+		if !strings.HasSuffix(f.GetName(), "_stream_publish_total") {
+			continue
+		}
+		for _, m := range f.Metric {
+			match := outcome == ""
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "outcome" && l.GetValue() == string(outcome) {
+					match = true
+				}
+			}
+			if match {
+				total += m.GetCounter().GetValue()
+			}
+		}
+	}
+	return total
+}
+
+func streamPublishTotal(t *testing.T) float64 { t.Helper(); return streamPublishCount(t, "") }
+
+// fakePublisher returns a fixed outcome and counts the blocks it was given.
+type fakePublisher struct {
+	outcome Outcome
+	n       atomic.Int32
+}
+
+func (p *fakePublisher) PublishStreamBlock([]byte) Outcome {
+	p.n.Add(1)
+	return p.outcome
+}
+
+func (p *fakePublisher) published() int { return int(p.n.Load()) }

@@ -24,7 +24,7 @@ func TestProcessBeaconBlockArrivalEmitsToStreamHub(t *testing.T) {
 
 	raw, err := hex.DecodeString(test_utils.HoodiBeaconBlockMessage1)
 	require.NoError(t, err)
-	topic := "/eth2/deadbeef/beacon_block/ssz_snappy"
+	topic := testBlockTopic
 
 	// The gauge moves when the block arrives. Nothing here calls /health.
 	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)

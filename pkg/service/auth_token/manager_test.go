@@ -13,6 +13,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/getoptimum/optimum-common/pkg/chain"
 	commonentities "github.com/getoptimum/optimum-common/pkg/entities"
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/service/auth_token"
@@ -20,7 +21,10 @@ import (
 	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
 
-const accessTokenKey = "access_token"
+const (
+	accessTokenKey = "access_token"
+	testChainHoodi = "hoodi"
+)
 
 func TestNew(t *testing.T) {
 	rig := test_utils.NewAuthTestRig(t)
@@ -86,7 +90,7 @@ func TestToken_MintsOnce_UsesCacheAfter(t *testing.T) {
 	require.Equal(t, int32(1), rig.Calls.Load(), "second Token() must hit cache, not mint server")
 
 	require.True(t, m.HasValidToken())
-	require.Equal(t, "hoodi", m.Chain().String())
+	require.Equal(t, testChainHoodi, m.Chain().String())
 	c := m.OwnClaims()
 	require.NotNil(t, c)
 	require.Equal(t, commonentities.GatewayTypePartner, c.Type)
@@ -138,7 +142,7 @@ func TestChain_NormalizesNumericChainID(t *testing.T) {
 	require.NoError(t, err)
 	_, err = m.Token(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "hoodi", m.Chain().String(), "560048 must normalize to hoodi")
+	require.Equal(t, testChainHoodi, m.Chain().String(), "560048 must normalize to hoodi")
 }
 
 // TestDisabledManager_MethodsAreNoOps locks in the contract that every
@@ -199,7 +203,7 @@ func TestVerifyToken_ChainID(t *testing.T) {
 		chainID string
 		wantErr string
 	}{
-		"accepts hoodi":   {chainID: "hoodi"},
+		"accepts hoodi":   {chainID: testChainHoodi},
 		"accepts 560048":  {chainID: "560048"},
 		"rejects mainnet": {chainID: "mainnet", wantErr: "chain mismatch"},
 	}
@@ -420,4 +424,42 @@ func TestGatewayLabels_NilWhenNoServicesToken(t *testing.T) {
 		rig.ResponseBody = body
 	})
 	require.Nil(t, m.GatewayLabels())
+}
+
+// A token that cannot publish still verifies: reading keeps its audience-only rule.
+func TestCanPublishStream(t *testing.T) {
+	const nbsp = "\u00a0"
+	cases := map[string]struct {
+		scope, chainID string
+		want           bool
+	}{
+		"no scope":                   {"", testChainHoodi, false},
+		"stream:publish":             {auth_token.GrantStreamPublish, testChainHoodi, true},
+		"p2p:publish only":           {"p2p:publish", testChainHoodi, false},
+		"among other grants":         {"p2p:subscribe stream:publish obs:read", testChainHoodi, true},
+		"NBSP-separated value":       {"p2p:subscribe" + nbsp + auth_token.GrantStreamPublish, testChainHoodi, false},
+		"another chain":              {auth_token.GrantStreamPublish, "mainnet", false},
+		"no chain_id":                {auth_token.GrantStreamPublish, "", false},
+		"unparsable chain_id":        {auth_token.GrantStreamPublish, "not-a-chain", false},
+		"numeric chain_id, right":    {auth_token.GrantStreamPublish, "560048", true},
+		"prefixed grant not matched": {"stream:publish:x", testChainHoodi, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rig := test_utils.NewAuthTestRig(t)
+			m, err := auth_token.New(t.Context(), logger.NewAppSLogger(logger.Debug), rig.AppCfg(t))
+			require.NoError(t, err)
+			tok := rig.MustSignToken(t, rig.PrivateKey, func(c *jwks_verifier.Claims) {
+				c.Audience = jwt.ClaimStrings{jwks_verifier.AudStream}
+				c.Scope = tc.scope
+				c.ChainID = tc.chainID
+			})
+
+			claims, err := m.VerifyStreamToken(tok)
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want, auth_token.CanPublishStream(claims, chain.ChainHoodi))
+		})
+	}
+	require.False(t, auth_token.CanPublishStream(nil, chain.ChainHoodi))
 }

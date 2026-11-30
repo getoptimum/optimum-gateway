@@ -118,6 +118,10 @@ type AppConfig struct {
 	// StreamOnly skips the CL host and ingest: no CL connection, never publishes
 	// into the mesh. Requires stream_enable.
 	StreamOnly bool `yaml:"stream_only" env:"OPT_STREAM_ONLY" default:"false"`
+	// StreamPublishEnable lets an authenticated consumer push blocks into the
+	// gateway over gRPC. Needs stream_enable, stream_require_auth, a loopback
+	// stream_grpc_addr and stream_only off.
+	StreamPublishEnable bool `yaml:"stream_publish_enable" env:"OPT_STREAM_PUBLISH_ENABLE" default:"false"`
 	// Both listeners default to loopback, matching pprof_addr: exposing a
 	// consumer feed on every interface should be a deliberate act, not what
 	// happens when someone flips stream_enable. Binding beyond loopback puts
@@ -139,9 +143,6 @@ type AppConfig struct {
 	// It must stay below the interval consumers are told to use, or they are
 	// GOAWAY'd for too_many_pings.
 	StreamKeepaliveMinTimeSec int `yaml:"stream_keepalive_min_time_sec" env:"OPT_STREAM_KEEPALIVE_MIN_TIME_SEC" default:"20"`
-	// StreamReauthMode is off, observe or enforce. Ships as observe so a
-	// weeks-long stream is measured before anything is cut.
-	StreamReauthMode string `yaml:"stream_reauth_mode" env:"OPT_STREAM_REAUTH_MODE" default:"observe"`
 	// StreamReauthIntervalSec paces re-verification of the token the
 	// connection last presented.
 	StreamReauthIntervalSec int `yaml:"stream_reauth_interval_sec" env:"OPT_STREAM_REAUTH_INTERVAL_SEC" default:"60"`
@@ -437,17 +438,26 @@ func (c *AppConfig) Validate() error {
 		if c.StreamReauthIntervalSec <= 0 {
 			return fmt.Errorf("stream_reauth_interval_sec must be > 0")
 		}
-		// Literals rather than the stream package's constants: pkg/service/stream
-		// depends on this package, so importing it back would cycle. The stream
-		// package pins these against its constants in a test.
-		switch c.StreamReauthMode {
-		case "off", "observe", "enforce":
-		default:
-			return fmt.Errorf("stream_reauth_mode must be one of \"off\", \"observe\", \"enforce\", got %q", c.StreamReauthMode)
-		}
 	}
 	if c.StreamOnly && !c.StreamEnable {
 		return fmt.Errorf("stream_only requires stream_enable")
+	}
+	if c.StreamPublishEnable {
+		if !c.StreamEnable {
+			return fmt.Errorf("stream_publish_enable requires stream_enable")
+		}
+		if !c.StreamRequireAuth {
+			return fmt.Errorf("stream_publish_enable requires stream_require_auth=true")
+		}
+		if c.StreamOnly {
+			return fmt.Errorf("stream_publish_enable cannot be used with stream_only (push targets the CL, which stream_only skips); set stream_only: false")
+		}
+		// Push tokens travel over plaintext gRPC, so they must stay on loopback.
+		host, _, err := net.SplitHostPort(strings.TrimSpace(c.StreamGRPCAddr))
+		// An IP literal only: a hostname such as localhost can resolve elsewhere.
+		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("stream_publish_enable requires a loopback IP stream_grpc_addr, got %q", c.StreamGRPCAddr)
+		}
 	}
 
 	if c.AggregationIntervalMs < 0 {
