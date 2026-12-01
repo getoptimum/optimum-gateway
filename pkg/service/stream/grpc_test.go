@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	streamv1 "github.com/getoptimum/optimum-gateway/pkg/service/stream/v1"
 	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
+	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
 
@@ -403,35 +405,35 @@ func pushRig(t *testing.T, tok string, pub BlockPublisher) (grpc.BidiStreamingCl
 }
 
 func TestGRPC_PushWithoutGrantIsDenied(t *testing.T) {
-	pub := &fakePublisher{outcome: OutcomeAccepted}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
 	sub, _, _ := pushRig(t, "tok-ro", pub)
-	total, denied := streamPublishTotal(t), streamPublishCount(t, OutcomeDenied)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
 
 	require.Equal(t, codes.PermissionDenied, status.Code(recvEnd(t, sub)))
 	require.Zero(t, pub.published())
 	require.Equal(t, total+1, streamPublishTotal(t))
-	require.Equal(t, denied+1, streamPublishCount(t, OutcomeDenied))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
 }
 
 func TestGRPC_PushWithNilPublisherIsDenied(t *testing.T) {
 	sub, _, _ := pushRig(t, "tok-pub", nil)
-	total, denied := streamPublishTotal(t), streamPublishCount(t, OutcomeDenied)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
 
 	require.Equal(t, codes.PermissionDenied, status.Code(recvEnd(t, sub)))
 	require.Equal(t, total+1, streamPublishTotal(t))
-	require.Equal(t, denied+1, streamPublishCount(t, OutcomeDenied))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
 }
 
 // TestGRPC_PushWithRevokedTokenIsUnauthenticated: the token verified at connect no longer verifies
 // when the push arrives.
 func TestGRPC_PushWithRevokedTokenIsUnauthenticated(t *testing.T) {
-	pub := &fakePublisher{outcome: OutcomeAccepted}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
 	sub, auth, _ := pushRig(t, "tok-pub", pub)
-	total, denied := streamPublishTotal(t), streamPublishCount(t, OutcomeDenied)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
 
 	auth.revoke("tok-pub")
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
@@ -439,17 +441,17 @@ func TestGRPC_PushWithRevokedTokenIsUnauthenticated(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
 	require.Zero(t, pub.published())
 	require.Equal(t, total+1, streamPublishTotal(t))
-	require.Equal(t, denied+1, streamPublishCount(t, OutcomeDenied))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
 }
 
 func TestGRPC_RefreshWithGrantAndBlockInOneMessageIsAccepted(t *testing.T) {
-	pub := &fakePublisher{outcome: OutcomeAccepted}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
 	sub, _, hub := pushRig(t, "tok-ro", pub)
-	total, accepted := streamPublishTotal(t), streamPublishCount(t, OutcomeAccepted)
+	total, accepted := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishAccepted)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-pub", Block: []byte{7}}))
 
-	require.Eventually(t, func() bool { return streamPublishCount(t, OutcomeAccepted) == accepted+1 }, 3*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return streamPublishCount(t, telemetry.StreamPublishAccepted) == accepted+1 }, 3*time.Second, 5*time.Millisecond)
 	require.Equal(t, total+1, streamPublishTotal(t))
 	require.Equal(t, 1, pub.published())
 	hub.Emit(sampleEvent())
@@ -457,43 +459,43 @@ func TestGRPC_RefreshWithGrantAndBlockInOneMessageIsAccepted(t *testing.T) {
 }
 
 func TestGRPC_InvalidTokenWithBlockIsDeniedOnce(t *testing.T) {
-	pub := &fakePublisher{outcome: OutcomeAccepted}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
 	sub, _, _ := pushRig(t, "tok-pub", pub)
-	total, denied := streamPublishTotal(t), streamPublishCount(t, OutcomeDenied)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "garbage", Block: []byte{1}}))
 
 	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
 	require.Zero(t, pub.published())
 	require.Equal(t, total+1, streamPublishTotal(t))
-	require.Equal(t, denied+1, streamPublishCount(t, OutcomeDenied))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
 }
 
 // TestGRPC_TokenDowngradeDeniesPush: CanPublish is read at push time, not
 // cached from the connect-time identity.
 func TestGRPC_TokenDowngradeDeniesPush(t *testing.T) {
-	pub := &fakePublisher{outcome: OutcomeAccepted}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
 	sub, _, _ := pushRig(t, "tok-pub", pub)
-	denied := streamPublishCount(t, OutcomeDenied)
+	denied := streamPublishCount(t, telemetry.StreamPublishDenied)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-ro"}))
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
 
 	require.Equal(t, codes.PermissionDenied, status.Code(recvEnd(t, sub)))
 	require.Zero(t, pub.published())
-	require.Equal(t, denied+1, streamPublishCount(t, OutcomeDenied))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
 }
 
 // TestGRPC_InvalidPushKeepsStreamOpen: an undecodable block is counted by its
 // outcome and does not end the stream.
 func TestGRPC_InvalidPushKeepsStreamOpen(t *testing.T) {
-	pub := &fakePublisher{outcome: OutcomeInvalid}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishInvalid}
 	sub, _, hub := pushRig(t, "tok-pub", pub)
-	total, invalid := streamPublishTotal(t), streamPublishCount(t, OutcomeInvalid)
+	total, invalid := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishInvalid)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte("garbage")}))
 
-	require.Eventually(t, func() bool { return streamPublishCount(t, OutcomeInvalid) == invalid+1 }, 3*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return streamPublishCount(t, telemetry.StreamPublishInvalid) == invalid+1 }, 3*time.Second, 5*time.Millisecond)
 	require.Equal(t, total+1, streamPublishTotal(t))
 	hub.Emit(sampleEvent())
 	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
@@ -506,15 +508,15 @@ func TestGRPC_PublishOnAcceptsLargestBlockWithToken(t *testing.T) {
 	auth := newSubjectAuth(map[string]string{"tok-pub": testSubject, long: testSubject})
 	auth.grant("tok-pub")
 	auth.grant(long)
-	pub := &fakePublisher{outcome: OutcomeInvalid}
+	pub := &fakePublisher{outcome: telemetry.StreamPublishInvalid}
 	client, _, hub := newGRPCTestServerWithPublisher(t, &Config{HeartbeatInterval: 20 * time.Millisecond}, auth, pub)
 	sub := subscribeGRPC(bearerCtx(t, "tok-pub"), t, client, &streamv1.SubscribeRequest{})
 	waitSubscribed(t, hub, 1)
-	invalid := streamPublishCount(t, OutcomeInvalid)
+	invalid := streamPublishCount(t, telemetry.StreamPublishInvalid)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: long, Block: make([]byte, consensus.MaxCompressedGossipSize())}))
 
-	require.Eventually(t, func() bool { return streamPublishCount(t, OutcomeInvalid) == invalid+1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return streamPublishCount(t, telemetry.StreamPublishInvalid) == invalid+1 }, 5*time.Second, 5*time.Millisecond)
 	require.Equal(t, 1, pub.published())
 }
 
@@ -531,7 +533,7 @@ func TestGRPC_PublishOffRejectsMessageOver4MiB(t *testing.T) {
 // TestGRPC_HalfCloseAfterFirstMessageKeepsStreaming: the receive goroutine
 // exits silently on io.EOF while events keep flowing.
 func TestGRPC_HalfCloseAfterFirstMessageKeepsStreaming(t *testing.T) {
-	sub, _, hub := pushRig(t, "tok-pub", &fakePublisher{outcome: OutcomeAccepted})
+	sub, _, hub := pushRig(t, "tok-pub", &fakePublisher{outcome: telemetry.StreamPublishAccepted})
 	total := streamPublishTotal(t)
 
 	require.NoError(t, sub.CloseSend())
@@ -541,4 +543,59 @@ func TestGRPC_HalfCloseAfterFirstMessageKeepsStreaming(t *testing.T) {
 	hub.Emit(sampleEvent())
 	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
 	require.Equal(t, total, streamPublishTotal(t))
+}
+
+// TestGRPC_RefreshWithBlockVerifiesTokenOnce: a message carrying both a token
+// and a block reuses the refresh result for the publish check instead of
+// verifying the token a second time.
+func TestGRPC_RefreshWithBlockVerifiesTokenOnce(t *testing.T) {
+	// given
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, auth, _ := pushRig(t, "tok-ro", pub)
+	require.Zero(t, auth.authenticated("tok-pub"))
+
+	// when
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-pub", Block: []byte{7}}))
+
+	// then
+	require.Eventually(t, func() bool { return pub.published() == 1 }, 3*time.Second, 5*time.Millisecond)
+	require.Equal(t, 1, auth.authenticated("tok-pub"), "the publish check must reuse the refresh verification")
+}
+
+// failingRecvStream is a server stream whose Recv always fails with err.
+type failingRecvStream struct {
+	grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv1.BlockEvent]
+	err error
+}
+
+func (s failingRecvStream) Recv() (*streamv1.SubscribeRequest, error) { return nil, s.err }
+
+// TestRecvLoop_RecvErrorCancelsStreamExceptEOF: a dead stream ends Subscribe
+// with the Recv error, while a half-close (io.EOF) leaves the stream running.
+func TestRecvLoop_RecvErrorCancelsStreamExceptEOF(t *testing.T) {
+	boom := status.Error(codes.Internal, "boom")
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantCause error
+	}{
+		{"non-EOF cancels with cause", boom, boom},
+		{"EOF is silent", io.EOF, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			// when
+			recvLoop(failingRecvStream{err: tc.err}, nil, nil, cancel)
+
+			// then
+			if tc.wantCause == nil {
+				require.NoError(t, ctx.Err(), "half-close must not cancel the stream")
+				return
+			}
+			require.Equal(t, tc.wantCause, context.Cause(ctx))
+		})
+	}
 }

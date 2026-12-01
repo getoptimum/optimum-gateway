@@ -5,16 +5,35 @@ import (
 	"testing"
 	"time"
 
+	libp2ppubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/stretchr/testify/require"
 
 	commonentities "github.com/getoptimum/optimum-common/pkg/entities"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
 	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
-	"github.com/getoptimum/optimum-gateway/pkg/service/stream"
 	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
+
+// newStreamPublishHarness builds a gateway of the given type with a mump2p node,
+// a CL topic subscription, and a stream hub subscriber (4 events), all cleaned
+// up with the test.
+func newStreamPublishHarness(t *testing.T, gwType commonentities.GatewayType, prepare ...func(*test_utils.LocalBootstrapServer)) (svc *Service, clSub *libp2ppubsub.Subscription, events *streamhub.Subscription) {
+	t.Helper()
+	const topic = testBlockTopic
+	telemetry.ResetHealth()
+	t.Cleanup(telemetry.ResetHealth)
+	svc, _ = newGatewayOfType(t, gwType, prepare...)
+	t.Cleanup(svc.messagesMap.Close)
+	svc.nodeMumP2P = test_utils.NewTestNode(t.Context(), t, svc.log, "stream-publish", t.TempDir())
+	require.NoError(t, svc.nodeMumP2P.SubscribeTopic(topic))
+	clSub = joinCLTopic(t, svc, topic)
+	svc.streamHub = streamhub.New()
+	events = svc.streamHub.Subscribe(4)
+	t.Cleanup(events.Close)
+	return svc, clSub, events
+}
 
 func TestPublishStreamBlock(t *testing.T) {
 	const topic = testBlockTopic
@@ -24,51 +43,42 @@ func TestPublishStreamBlock(t *testing.T) {
 		name    string
 		setup   func(t *testing.T, svc *Service)
 		block   func(t *testing.T) []byte
-		want    stream.Outcome
+		want    telemetry.StreamPublishOutcome
 		wantMum bool
 		wantCL  bool
 	}{
 		{
-			name: "accepted", want: stream.OutcomeAccepted, wantMum: true, wantCL: true,
+			name: "accepted", want: telemetry.StreamPublishAccepted, wantMum: true, wantCL: true,
 		},
 		{
-			name: "stale behind", want: stream.OutcomeStale,
+			name: "stale behind", want: telemetry.StreamPublishStale,
 			block: func(t *testing.T) []byte {
 				t.Helper()
 				return blockAtSlot(t, fixture, chainstate.CurrentSlot(time.Now())-4)
 			},
 		},
 		{
-			name: "stale ahead", want: stream.OutcomeStale,
+			name: "stale ahead", want: telemetry.StreamPublishStale,
 			block: func(t *testing.T) []byte {
 				t.Helper()
 				return blockAtSlot(t, fixture, chainstate.CurrentSlot(time.Now())+5) // +5: still stale if a slot boundary passes
 			},
 		},
 		{
-			name: "invalid", want: stream.OutcomeInvalid,
+			name: "invalid", want: telemetry.StreamPublishInvalid,
 			block: func(*testing.T) []byte { return []byte("not a block") },
 		},
 		{
-			name: "propagation disabled", want: stream.OutcomeAccepted, wantMum: true,
+			name: "propagation disabled", want: telemetry.StreamPublishAccepted, wantMum: true,
 			setup: func(t *testing.T, svc *Service) { t.Helper(); disablePropagation(t, svc) },
 		},
 		{
-			name: "no mump2p node", want: stream.OutcomeAccepted, wantCL: true,
+			name: "no mump2p node", want: telemetry.StreamPublishAccepted, wantCL: true,
 			setup: func(_ *testing.T, svc *Service) { svc.nodeMumP2P = nil },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			telemetry.ResetHealth()
-			t.Cleanup(telemetry.ResetHealth)
-			svc, _ := newGatewayOfType(t, commonentities.GatewayTypePartner)
-			t.Cleanup(svc.messagesMap.Close)
-			svc.nodeMumP2P = test_utils.NewTestNode(t.Context(), t, svc.log, "stream-publish", t.TempDir())
-			require.NoError(t, svc.nodeMumP2P.SubscribeTopic(topic))
-			clSub := joinCLTopic(t, svc, topic)
-			svc.streamHub = streamhub.New()
-			events := svc.streamHub.Subscribe(4)
-			t.Cleanup(events.Close)
+			svc, clSub, events := newStreamPublishHarness(t, commonentities.GatewayTypePartner)
 			if tc.block == nil {
 				tc.block = func(t *testing.T) []byte {
 					t.Helper()
@@ -92,12 +102,12 @@ func TestPublishStreamBlock(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			if tc.want != stream.OutcomeInvalid {
+			if tc.want != telemetry.StreamPublishInvalid {
 				select {
 				case ev := <-events.Events():
 					require.Equal(t, entities.SourceStream, ev.Source)
 					require.Equal(t, topic, ev.Topic)
-					require.Equal(t, tc.want == stream.OutcomeStale, ev.Stale)
+					require.Equal(t, tc.want == telemetry.StreamPublishStale, ev.Stale)
 				default:
 					t.Fatal("expected one block event")
 				}
@@ -117,24 +127,15 @@ func TestPublishStreamBlock(t *testing.T) {
 func TestPublishStreamBlockHermesTypeGate(t *testing.T) {
 	const topic = testBlockTopic
 	cur := chainstate.CurrentSlot(time.Now())
-	telemetry.ResetHealth()
-	t.Cleanup(telemetry.ResetHealth)
-	svc, _ := newGatewayOfType(t, commonentities.GatewayTypeHermes, func(b *test_utils.LocalBootstrapServer) {
+	svc, _, events := newStreamPublishHarness(t, commonentities.GatewayTypeHermes, func(b *test_utils.LocalBootstrapServer) {
 		b.SetAccelerateResponse(map[string]any{
 			"to_slot": cur + 10, "slots": []int64{int64(cur + 1)}, "generated_at_ms": 1,
 		})
 	})
-	t.Cleanup(svc.messagesMap.Close)
-	svc.nodeMumP2P = test_utils.NewTestNode(t.Context(), t, svc.log, "stream-publish", t.TempDir())
-	require.NoError(t, svc.nodeMumP2P.SubscribeTopic(topic))
-	joinCLTopic(t, svc, topic)
-	svc.streamHub = streamhub.New()
-	events := svc.streamHub.Subscribe(4)
-	t.Cleanup(events.Close)
 	svc.srvMsgRouter.RefreshAccelerateSlots(context.Background())
 
 	// stays fresh and outside accelerate slots across one slot boundary
-	require.Equal(t, stream.OutcomeAccepted, svc.PublishStreamBlock(blockAtSlot(t, test_utils.HoodiBeaconBlockMessage1, cur)))
+	require.Equal(t, telemetry.StreamPublishAccepted, svc.PublishStreamBlock(blockAtSlot(t, test_utils.HoodiBeaconBlockMessage1, cur)))
 
 	_, mumSent := svc.statSendMum.Load(topic)
 	require.True(t, mumSent, "mump2p publish")
@@ -157,16 +158,7 @@ func TestPublishStreamBlockHermesTypeGate(t *testing.T) {
 // A block already seen from the CL is a duplicate, yet still emitted once for source "stream".
 func TestPublishStreamBlockDuplicateOfCLBlock(t *testing.T) {
 	const topic = testBlockTopic
-	telemetry.ResetHealth()
-	t.Cleanup(telemetry.ResetHealth)
-	svc, _ := newGateway(t)
-	t.Cleanup(svc.messagesMap.Close)
-	svc.nodeMumP2P = test_utils.NewTestNode(t.Context(), t, svc.log, "stream-dup", t.TempDir())
-	require.NoError(t, svc.nodeMumP2P.SubscribeTopic(topic))
-	joinCLTopic(t, svc, topic)
-	svc.streamHub = streamhub.New()
-	events := svc.streamHub.Subscribe(4)
-	t.Cleanup(events.Close)
+	svc, _, events := newStreamPublishHarness(t, commonentities.GatewayTypePartner)
 	block := blockAtSlot(t, test_utils.HoodiBeaconBlockMessage1, chainstate.CurrentSlot(time.Now()))
 
 	svc.processCLBeaconBlock(svc.log, &entities.CLMessage{Topic: topic, Message: block})
@@ -177,7 +169,7 @@ func TestPublishStreamBlockDuplicateOfCLBlock(t *testing.T) {
 	lastBlock := svc.lastBlockReceivedAt.Load()
 	require.NotZero(t, lastBlock)
 
-	require.Equal(t, stream.OutcomeDuplicate, svc.PublishStreamBlock(block))
+	require.Equal(t, telemetry.StreamPublishDuplicate, svc.PublishStreamBlock(block))
 
 	require.Len(t, events.Events(), 1, "emitted once")
 	ev := <-events.Events()

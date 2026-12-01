@@ -102,7 +102,7 @@ func initTestMetrics(t *testing.T) {
 // stream_publish_total for one outcome label, or the sum over all outcomes when
 // outcome is "". Compare before and after: the registry is process-wide. A
 // missing series counts as 0.
-func streamPublishCount(t *testing.T, outcome Outcome) float64 {
+func streamPublishCount(t *testing.T, outcome telemetry.StreamPublishOutcome) float64 {
 	t.Helper()
 	initTestMetrics(t)
 	families, err := telemetry.CustomRegistry.Gather()
@@ -131,11 +131,11 @@ func streamPublishTotal(t *testing.T) float64 { t.Helper(); return streamPublish
 
 // fakePublisher returns a fixed outcome and counts the blocks it was given.
 type fakePublisher struct {
-	outcome Outcome
+	outcome telemetry.StreamPublishOutcome
 	n       atomic.Int32
 }
 
-func (p *fakePublisher) PublishStreamBlock([]byte) Outcome {
+func (p *fakePublisher) PublishStreamBlock([]byte) telemetry.StreamPublishOutcome {
 	p.n.Add(1)
 	return p.outcome
 }

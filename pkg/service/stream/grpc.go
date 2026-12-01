@@ -21,6 +21,11 @@ import (
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 )
 
+// BlockPublisher publishes a block pushed by a stream client.
+type BlockPublisher interface {
+	PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome
+}
+
 // GRPCServer serves the consumer block-stream over gRPC on its own listener,
 // reusing the hub, authenticator, and connection caps of the WS transport.
 type GRPCServer struct {
@@ -181,29 +186,39 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 	}
 }
 
-// recvLoop reads client messages until Recv fails; a half-close or a dead
-// stream just ends it and the send loop carries on. A message may carry a
-// refreshed token, a block, or both; the refresh is applied first.
+// recvLoop reads client messages until Recv fails. A half-close just ends it and
+// the send loop carries on; any other error cancels the stream with that cause.
+// A message may carry a refreshed token, a block, or both; the refresh is applied first.
 func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv1.BlockEvent], auth *connAuth, publisher BlockPublisher, cancel context.CancelCauseFunc) {
 	for {
 		m, err := stream.Recv()
 		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				cancel(err)
+			}
 			return
 		}
 		push := len(m.GetBlock()) > 0
-		if t := m.GetToken(); t != "" && !auth.refresh(t) {
-			if push {
-				telemetry.RecordStreamPublish(string(OutcomeDenied))
+		var id Identity
+		if t := m.GetToken(); t != "" {
+			var ok bool
+			if id, ok = auth.refresh(t); !ok {
+				if push {
+					telemetry.RecordStreamPublish(telemetry.StreamPublishDenied)
+				}
+				cancel(status.Error(codes.Unauthenticated, "token refresh rejected"))
+				return
 			}
-			cancel(status.Error(codes.Unauthenticated, "token refresh rejected"))
-			return
 		}
 		if !push {
 			continue
 		}
-		// Re-verify the stored token on every push: CanPublish comes from this
-		// fresh result, so a revoked token or a downgraded grant is caught here.
-		id, err := auth.auth.Authenticate(*auth.token.Load())
+		// CanPublish comes from a fresh verification on every push: the refresh
+		// above, or a re-verify of the stored token, so a revoked token or a
+		// downgraded grant is caught here.
+		if m.GetToken() == "" {
+			id, err = auth.auth.Authenticate(*auth.token.Load())
+		}
 		if err != nil || publisher == nil || !id.CanPublish {
 			denial, reason := status.Error(codes.PermissionDenied, "publish not permitted"), "token lacks publish right"
 			switch {
@@ -212,12 +227,12 @@ func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv
 			case publisher == nil:
 				reason = "publish disabled"
 			}
-			telemetry.RecordStreamPublish(string(OutcomeDenied))
+			telemetry.RecordStreamPublish(telemetry.StreamPublishDenied)
 			auth.log.Error("closing consumer stream, push denied", err, logger.WithString("subject", auth.subject), logger.WithString("reason", reason))
 			cancel(denial)
 			return
 		}
-		telemetry.RecordStreamPublish(string(publisher.PublishStreamBlock(m.GetBlock())))
+		telemetry.RecordStreamPublish(publisher.PublishStreamBlock(m.GetBlock()))
 	}
 }
 

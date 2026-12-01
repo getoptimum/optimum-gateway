@@ -441,6 +441,7 @@ func TestCanPublishStream(t *testing.T) {
 		"another chain":              {auth_token.GrantStreamPublish, "mainnet", false},
 		"no chain_id":                {auth_token.GrantStreamPublish, "", false},
 		"unparsable chain_id":        {auth_token.GrantStreamPublish, "not-a-chain", false},
+		"no grant, bad chain_id":     {"", "not-a-chain", false},
 		"numeric chain_id, right":    {auth_token.GrantStreamPublish, "560048", true},
 		"prefixed grant not matched": {"stream:publish:x", testChainHoodi, false},
 	}

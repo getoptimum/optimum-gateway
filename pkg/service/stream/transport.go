@@ -83,16 +83,16 @@ type connAuth struct {
 // refresh stores a refreshed token and reports whether the stream may go on.
 // It may only re-prove the admitted subject, which owns the cap slot and the
 // log lines; any other outcome must end the stream.
-func (c *connAuth) refresh(candidate string) bool {
+func (c *connAuth) refresh(candidate string) (Identity, bool) {
 	got, err := c.auth.Authenticate(candidate)
 	if err != nil || got.Subject != c.subject {
 		telemetry.RecordStreamAuthFailure()
 		c.log.Error("closing consumer stream, token refresh rejected", err,
 			logger.WithString("subject", c.subject))
-		return false
+		return Identity{}, false
 	}
 	c.token.Store(&candidate)
-	return true
+	return got, true
 }
 
 // reverify re-checks the latest accepted token and reports whether to cut the

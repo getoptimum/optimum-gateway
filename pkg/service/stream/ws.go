@@ -177,8 +177,11 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 	}
 
 	// Read pump: refreshes the idle deadline, verifies a refreshed token and
-	// stores it, and closes done on a read error or a failed refresh. A
-	// WriteControl is safe beside the send loop's writes.
+	// stores it, and closes done on a read error or a failed refresh. It never
+	// writes: only the send loop does, so the Close frame is the last frame and
+	// is sent once. closeReason is set before close(done), which orders it
+	// before the send loop's read.
+	var closeReason string
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -193,8 +196,8 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 			if json.Unmarshal(msg, &m) != nil || m.Token == "" {
 				continue
 			}
-			if !auth.refresh(m.Token) {
-				closeAuth("token refresh rejected")
+			if _, ok := auth.refresh(m.Token); !ok {
+				closeReason = "token refresh rejected"
 				return
 			}
 		}
@@ -213,6 +216,9 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 	for {
 		select {
 		case <-done:
+			if closeReason != "" {
+				closeAuth(closeReason)
+			}
 			return
 		case ev, ok := <-sub.Events():
 			if !ok {

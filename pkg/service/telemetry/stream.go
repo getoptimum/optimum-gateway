@@ -6,6 +6,17 @@ import (
 	commonmetrics "github.com/getoptimum/optimum-common/pkg/telemetry"
 )
 
+// StreamPublishOutcome is the result of publishing a pushed block; it is also the metric label.
+type StreamPublishOutcome string
+
+const (
+	StreamPublishAccepted  StreamPublishOutcome = "accepted"
+	StreamPublishDuplicate StreamPublishOutcome = "duplicate"
+	StreamPublishStale     StreamPublishOutcome = "stale"
+	StreamPublishInvalid   StreamPublishOutcome = "invalid"
+	StreamPublishDenied    StreamPublishOutcome = "denied"
+)
+
 var (
 	streamEventsDropped prometheus.Counter
 	streamEventsSent    prometheus.Counter
@@ -55,8 +66,8 @@ func initStreamMetrics() {
 		[]string{"outcome"},
 	)
 	// Create every outcome child at init so each series exists at 0.
-	for _, o := range []string{"accepted", "duplicate", "stale", "invalid", "denied"} {
-		streamPublish.WithLabelValues(o)
+	for _, o := range []StreamPublishOutcome{StreamPublishAccepted, StreamPublishDuplicate, StreamPublishStale, StreamPublishInvalid, StreamPublishDenied} {
+		streamPublish.WithLabelValues(string(o))
 	}
 	streamOldestStart = commonmetrics.NewGauge(
 		"oldest_connection_started_seconds",
@@ -127,8 +138,8 @@ func RecordStreamReauthFailure() {
 }
 
 // RecordStreamPublish counts one consumer block push by its outcome.
-func RecordStreamPublish(outcome string) {
+func RecordStreamPublish(outcome StreamPublishOutcome) {
 	if enabledMetrics {
-		streamPublish.WithLabelValues(outcome).Inc()
+		streamPublish.WithLabelValues(string(outcome)).Inc()
 	}
 }

@@ -419,9 +419,11 @@ func CanPublishStream(claims *jwks_verifier.Claims, appChain chain.Chain) bool {
 	}
 	// SP-only split, as optimum-common's p2p grants: a wider separator class would
 	// cut `a<NBSP>stream:publish` into a grant.
-	granted := slices.Contains(strings.FieldsFunc(claims.Scope, func(r rune) bool { return r == ' ' }), GrantStreamPublish)
+	if !slices.Contains(strings.FieldsFunc(claims.Scope, func(r rune) bool { return r == ' ' }), GrantStreamPublish) {
+		return false
+	}
 	ch, err := chain.ChainFromString(claims.ChainID)
-	return granted && err == nil && ch == appChain
+	return err == nil && ch == appChain
 }
 
 // mint hits /auth/token, verifies the response locally, and atomically

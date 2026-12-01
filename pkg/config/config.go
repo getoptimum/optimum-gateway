@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -453,9 +454,9 @@ func (c *AppConfig) Validate() error {
 			return fmt.Errorf("stream_publish_enable cannot be used with stream_only (push targets the CL, which stream_only skips); set stream_only: false")
 		}
 		// Push tokens travel over plaintext gRPC, so they must stay on loopback.
-		host, _, err := net.SplitHostPort(strings.TrimSpace(c.StreamGRPCAddr))
 		// An IP literal only: a hostname such as localhost can resolve elsewhere.
-		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+		ap, err := netip.ParseAddrPort(strings.TrimSpace(c.StreamGRPCAddr))
+		if err != nil || !ap.Addr().IsLoopback() {
 			return fmt.Errorf("stream_publish_enable requires a loopback IP stream_grpc_addr, got %q", c.StreamGRPCAddr)
 		}
 	}

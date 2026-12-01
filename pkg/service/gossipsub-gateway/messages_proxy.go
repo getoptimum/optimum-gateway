@@ -8,7 +8,6 @@ import (
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/topics"
-	"github.com/getoptimum/optimum-gateway/pkg/service/stream"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/utils"
 )
@@ -72,7 +71,7 @@ func (s *Service) publishToMum(l logger.AppLogger, topic string, data []byte, sl
 
 // PublishStreamBlock publishes a block pushed over the stream API to mump2p and,
 // when allowed, to the CL. Publish errors are logged and counted; the outcome stays accepted.
-func (s *Service) PublishStreamBlock(data []byte) stream.Outcome {
+func (s *Service) PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome {
 	topic := topics.BuildFullTopic(s.srvForkMgr.ActiveDigest(), utils.BeaconBlockBase)
 	l := s.log.With(
 		logger.WithString("source", entities.SourceStream.String()),
@@ -82,24 +81,21 @@ func (s *Service) PublishStreamBlock(data []byte) stream.Outcome {
 	slot, status := s.processBeaconBlockArrival(l, topic, data, time.Now().UnixMilli(), entities.SourceStream, "", "")
 	switch status {
 	case arrivalInvalid:
-		return stream.OutcomeInvalid
+		return telemetry.StreamPublishInvalid
 	case arrivalStale:
-		return stream.OutcomeStale
+		return telemetry.StreamPublishStale
 	}
 	if s.isDuplicateMessage(data) {
-		return stream.OutcomeDuplicate
+		return telemetry.StreamPublishDuplicate
 	}
 	if s.nodeMumP2P != nil {
 		s.publishToMum(l, topic, data, slot)
 	}
-	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, data) {
-		return stream.OutcomeAccepted
-	}
-	if err := s.publishToCLTopic(data, topic, false); err != nil {
+	if err := s.forwardBeaconBlockToCL(l, topic, data, slot, false); err != nil {
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish streamed block to CL", err)
 	}
-	return stream.OutcomeAccepted
+	return telemetry.StreamPublishAccepted
 }
 
 func (s *Service) processCLAttestation(l logger.AppLogger, msg *entities.CLMessage, meta *topics.TopicMeta) {
@@ -170,17 +166,19 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 }
 
 func (s *Service) processMumP2PBeaconBlock(l logger.AppLogger, msg *commonentities.P2PMessage, slot uint64) {
-	if s.propagationDisabled(l) {
-		return
-	}
-	if !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, msg.Message) {
-		return
-	}
-	if err := s.publishToCLTopic(msg.Message, msg.Topic, true); err != nil {
+	if err := s.forwardBeaconBlockToCL(l, msg.Topic, msg.Message, slot, true); err != nil {
 		telemetry.IncParseSSZError(msg.Topic, entities.SourceMumP2P)
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish message to CL", err)
 	}
+}
+
+// forwardBeaconBlockToCL publishes a block to the CL unless propagation is disabled or the router declines it.
+func (s *Service) forwardBeaconBlockToCL(l logger.AppLogger, topic string, data []byte, slot uint64, recordHealth bool) error {
+	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, data) {
+		return nil
+	}
+	return s.publishToCLTopic(data, topic, recordHealth)
 }
 
 // propagationDisabled reports the dynamic-config switch that stops mump2p -> CL forwarding

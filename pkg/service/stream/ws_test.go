@@ -1,10 +1,12 @@
 package stream
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -383,6 +385,43 @@ func TestWS_FailedRefreshClosesWithReason(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, bad))
 
+	requireClose1008(t, conn, "token refresh rejected")
+	waitSubscribed(t, hub, 0)
+}
+
+// TestWS_FailedRefreshWhileEventsFlowClosesWithReason: the read pump and the
+// send loop run concurrently, yet the rejected refresh still ends in one 1008
+// Close written by the send loop.
+func TestWS_FailedRefreshWhileEventsFlowClosesWithReason(t *testing.T) {
+	// given
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject})
+	ts, hub := newWSTestServerWithAuth(t, &Config{}, auth)
+	conn, _, err := dial(ts, "", testTok1)
+	require.NoError(t, err)
+	defer conn.Close()
+	waitSubscribed(t, hub, 1)
+
+	ctx, stop := context.WithCancel(t.Context())
+	var emitter sync.WaitGroup
+	emitter.Go(func() {
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				hub.Emit(sampleEvent())
+			}
+		}
+	})
+	t.Cleanup(func() { stop(); emitter.Wait() })
+	readFrameUntil(t, conn, frameTypeBlock) // events are flowing before the refresh
+
+	// when
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"token":"not-a-token"}`)))
+
+	// then
 	requireClose1008(t, conn, "token refresh rejected")
 	waitSubscribed(t, hub, 0)
 }

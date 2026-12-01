@@ -13,9 +13,9 @@ var (
 	badMessage           *prometheus.CounterVec
 	beaconBlockSizeBytes prometheus.Histogram
 
-	badMsgToMum    = uint64(0)
-	badMsgToCL     = uint64(0)
-	badMsgToStream = uint64(0)
+	badMsgToMum    atomic.Uint64
+	badMsgToCL     atomic.Uint64
+	badMsgToStream atomic.Uint64
 )
 
 func initMessageSizeMetrics() {
@@ -46,35 +46,33 @@ func IncreaseBadMessages(source entities.Source) {
 	case entities.SourceLibP2P:
 		IncreaseBadMessagesToCL()
 	case entities.SourceStream:
-		atomic.AddUint64(&badMsgToStream, 1)
-		if enabledMetrics {
-			badMessage.WithLabelValues("stream").Inc()
-		}
+		incBadMessage(&badMsgToStream, "stream")
+	}
+}
+
+func incBadMessage(c *atomic.Uint64, dir string) {
+	c.Add(1)
+	if enabledMetrics {
+		badMessage.WithLabelValues(dir).Inc()
 	}
 }
 
 func IncreaseBadMessagesToMum() {
-	atomic.AddUint64(&badMsgToMum, 1)
-	if enabledMetrics {
-		badMessage.WithLabelValues("mum").Inc()
-	}
+	incBadMessage(&badMsgToMum, "mum")
 }
 
 func GetBadMessagesToMum() uint64 {
-	return atomic.LoadUint64(&badMsgToMum)
+	return badMsgToMum.Load()
 }
 
 func IncreaseBadMessagesToCL() {
-	atomic.AddUint64(&badMsgToCL, 1)
-	if enabledMetrics {
-		badMessage.WithLabelValues("cl").Inc()
-	}
+	incBadMessage(&badMsgToCL, "cl")
 }
 
 func GetBadMessagesToStream() uint64 {
-	return atomic.LoadUint64(&badMsgToStream)
+	return badMsgToStream.Load()
 }
 
 func GetBadMessagesToCL() uint64 {
-	return atomic.LoadUint64(&badMsgToCL)
+	return badMsgToCL.Load()
 }
