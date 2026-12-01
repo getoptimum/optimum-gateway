@@ -7,10 +7,11 @@ env:
 
 on:
   push:
-    # development: dev-latest + hoodi-dev Ansible + internal k8s gitops digests.
-    # main: SHA-tagged images only -- it does not move dev-latest, so hoodi-dev
-    #       tracks development (v2) rather than main (v1).
-    # v* tags: release image + gitops + prod VM Ansible.
+    # main: SHA image + dev-latest, internal k8s gitops digests, and the
+    # hoodi-dev Ansible deploy.
+    # development is still a trigger; remove it from branches below. It does
+    # not move dev-latest or hoodi-dev.
+    # v* tags: release image + gitops + prod VM Ansible. They do not move dev-latest.
     branches:
       - development
       - main
@@ -76,14 +77,14 @@ jobs:
           tags: |
             ${{ env.DOCKER_ORG }}/gateway:${{ steps.meta.outputs.tag }}
             ${{ steps.meta.outputs.latest == 'true' && format('{0}/gateway:latest', env.DOCKER_ORG) || '' }}
-            ${{ github.ref == 'refs/heads/development' && format('{0}/gateway:dev-latest', env.DOCKER_ORG) || '' }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}/gateway:dev-latest', env.DOCKER_ORG) || '' }}
 
       - name: Unset global git insteadOf
         run: git config --global --unset-all url.https://github.com/.insteadOf || true
 
       - name: Generate token for gitops
         id: gitops-token
-        if: github.ref_type == 'tag' || github.ref == 'refs/heads/development'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2
         with:
           app-id: ${{ secrets.GH_APP_ID }}
@@ -92,7 +93,7 @@ jobs:
           repositories: gitops
 
       - name: Checkout gitops repo
-        if: github.ref_type == 'tag' || github.ref == 'refs/heads/development'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: getoptimum/gitops
@@ -100,7 +101,7 @@ jobs:
           path: gitops
 
       - name: Update gateway image in gitops manifests
-        if: github.ref_type == 'tag' || github.ref == 'refs/heads/development'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           MANIFEST_DIR=gitops/clusters/optimum-infrastructure/manifest/optimum
@@ -158,7 +159,7 @@ jobs:
           fi
 
       - name: Commit and push to gitops
-        if: github.ref_type == 'tag' || github.ref == 'refs/heads/development'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         working-directory: gitops
         run: |
           set -euo pipefail
@@ -170,7 +171,7 @@ jobs:
           git add -A clusters/optimum-infrastructure/manifest/optimum
           git add -A charts/optimum-gateway/values || true
           if [ -n "$(git status --porcelain)" ]; then
-            if [ "${{ github.ref }}" = "refs/heads/development" ]; then
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
               git commit -m "gateway: update dev image to ${{ github.sha }}"
             else
               git commit -m "gateway: update image to ${{ steps.meta.outputs.tag }}"
@@ -229,11 +230,12 @@ jobs:
     name: Trigger dev cluster deploy
     needs: docker
     # Run even if the gitops steps in `docker` fail, as long as the image was pushed.
-    if: always() && needs.docker.outputs.digest != '' && github.ref == 'refs/heads/development'
+    # A v* tag deploys prod from the job above and must not also roll hoodi-dev.
+    if: always() && needs.docker.outputs.digest != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Generate token for infrastructure dispatch (development)
+      - name: Generate token for infrastructure dispatch (dev)
         id: infra-dispatch-token-dev
         uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2
         with:
@@ -242,7 +244,7 @@ jobs:
           owner: getoptimum
           repositories: infrastructure
 
-      - name: Trigger Ansible deploy (development)
+      - name: Trigger Ansible deploy (dev)
         run: |
           gh api repos/getoptimum/infrastructure/dispatches \
             -f event_type=deploy_gateways \
