@@ -18,6 +18,7 @@ It listens to `gossipsub` traffic from your CL client, forwards it into the mump
 
 - Your beacon node peers with the gateway over libp2p.
 - The gateway embeds its own Optimum mump2p host.
+- The mump2p host delegates RLNC coding to a required local `rlnc-server` over shared memory.
 - Bootstrap provides peer discovery, registration, fork digest, and telemetry collection.
 - Gateways connect directly to other gateways over the mesh.
 
@@ -27,7 +28,7 @@ Minimal `config/app_conf.yml`:
 
 ```yaml
 log_level: info
-gateway_cluster_id: optimum_ethereum_hoodi_v0_1   # assigned by Optimum
+gateway_cluster_id: optimum_ethereum_hoodi_v0_2   # assigned by Optimum
 
 identity_libp2p_dir: /tmp/libp2p
 identity_mump2p_dir: /tmp/mump2p
@@ -55,15 +56,17 @@ The gateway accepts configuration through environment variables as well. Environ
 - `OPT_ENABLE_TELEMETRY`: Enable local API and Prometheus metrics
 - `OPT_TELEMETRY_PORT`: HTTP port for `/health`, `/metrics`, `/api/v1/self_info`
 - `OPT_TELEMETRY_ADDR`: IP the telemetry server binds (default: all IPv4 interfaces). Set `127.0.0.1` under host networking
+- `OPT_ALLOW_NON_DIRECT_CL_PEERS`: Keep `direct_cl_peers` auto-reconnect while disabling its connect-time peer-ID allowlist (default: `false`)
 - `OPT_REMOTE_PUSH_ENABLE`: Push metrics/logs to Optimum (requires telemetry + API key)
 
 ## Startup Flow
 
-1. The gateway starts its CL-facing libp2p listener.
-2. The gateway resolves the fork digest from Bootstrap.
-3. The gateway registers its advertised Optimum mesh address with Bootstrap.
-4. Bootstrap returns peer addresses for the same chain and cluster.
-5. The gateway joins the mesh and begins forwarding traffic.
+1. The local `rlnc-server` exposes 20 shared-memory lanes named `mump2p-protocol`.
+2. The gateway connects to those lanes and starts its CL-facing libp2p listener.
+3. The gateway resolves the fork digest from Bootstrap.
+4. The gateway registers its advertised Optimum mesh address with Bootstrap.
+5. Bootstrap returns peer addresses for the same chain and cluster.
+6. The gateway joins the mesh and begins forwarding traffic.
 
 ## Run from Source
 
@@ -72,6 +75,11 @@ git clone https://github.com/getoptimum/optimum-gateway
 cd optimum-gateway
 cp config/sample.app_conf.yml config/app_conf.yml
 make build
+
+# terminal 1; builds ./bin/rlnc-server on first use
+make run-rlnc-server
+
+# terminal 2
 make run
 ```
 
