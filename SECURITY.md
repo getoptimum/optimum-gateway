@@ -57,9 +57,10 @@ The gateway has three trust anchors, in roughly increasing blast radius:
    gateway hands to libp2p-pubsub as direct peers
    (`WithDirectPeers`/`WithDirectConnectTicks`). When this list is
    non-empty, `onPeerConnected` also disconnects peers whose ID is not
-   in the list (connect-time allowlist, not a `ConnectionGater`). When
-   the list is empty, no peer-ID filtering is applied; operators must
-   firewall the libp2p port to the intended CL client.
+   in the list (connect-time allowlist, not a `ConnectionGater`), unless
+   `allow_non_direct_cl_peers` (`OPT_ALLOW_NON_DIRECT_CL_PEERS`) is true.
+   When filtering is disabled, operators must firewall the libp2p port to
+   the intended CL client.
 2. **The mump2p fleet** the gateway joins via the embedded mump2p node on
    the port configured by `agent_mump2p_port` / `OPT_AGENT_MUMP2P_PORT`
    (default `33213`). When auth is enabled (`OPT_ENABLE_AUTH=true` with
@@ -85,7 +86,7 @@ except the libp2p (`OPT_AGENT_LIB_P2P_PORT`) and Optimum
 
 | Port (default)                   | Service                 | Bind                                                                        | Auth                                                                                                                                                           | Notes                                                                                                                           |
 | -------------------------------- | ----------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 33212 (`OPT_AGENT_LIB_P2P_PORT`) | libp2p host (CL gossip) | all interfaces (`/ip4/0.0.0.0/tcp/...`, `/ip6/::/tcp/...`); Noise transport | libp2p-pubsub direct peering with `OPT_DIRECT_CL_PEERS`; connect-time peer ID allowlist when that list is non-empty (not a `ConnectionGater`) | Firewall to the local CL client when `OPT_DIRECT_CL_PEERS` is empty. |
+| 33212 (`OPT_AGENT_LIB_P2P_PORT`) | libp2p host (CL gossip) | all interfaces (`/ip4/0.0.0.0/tcp/...`, `/ip6/::/tcp/...`); Noise transport | libp2p-pubsub direct peering with `OPT_DIRECT_CL_PEERS`; connect-time peer ID allowlist when that list is non-empty and `OPT_ALLOW_NON_DIRECT_CL_PEERS` is false (not a `ConnectionGater`) | Firewall to the local CL client when `OPT_DIRECT_CL_PEERS` is empty or `OPT_ALLOW_NON_DIRECT_CL_PEERS=true`. |
 | 33213 (`OPT_AGENT_MUMP2P_PORT`)  | Optimum (mump2p)        | all interfaces                                                              | `ClusterID` always enforced in handshake; JWT verified by `authMgr.VerifyToken` (no-op when `OPT_ENABLE_AUTH=false` or `OPT_API_KEY` empty)                    | No mainnet/hoodi refusal if auth is disabled — operators are responsible for setting `OPT_ENABLE_AUTH=true` in production.      |
 | 48123 (`OPT_TELEMETRY_PORT`)     | HTTP telemetry (Fiber)  | `OPT_TELEMETRY_ADDR` (default empty: all IPv4 interfaces)                   | **none**: `/`, `/health`, `/api/v1/self_info` are unauthenticated; `/metrics` is registered only when `OPT_ENABLE_TELEMETRY=true` and is also unauthenticated | Optimum never connects inbound to it. Publish it on loopback only (`-p 127.0.0.1:48123:48123`); under host networking set `OPT_TELEMETRY_ADDR=127.0.0.1`. |
 | 6060 (`OPT_PPROF_ADDR`)          | pprof HTTP              | `OPT_PPROF_ADDR` (default `127.0.0.1:6060`)                                 | none                                                                                                                                                           | Only started when `OPT_ENABLE_PPROF=true`. Remote exposure is controlled by setting `OPT_PPROF_ADDR` to a non-loopback address. |

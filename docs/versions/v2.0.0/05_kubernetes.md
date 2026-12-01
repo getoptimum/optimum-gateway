@@ -22,47 +22,124 @@ any file you commit.
 The join key is one org-wide enrollment key for your whole fleet. You generate
 it yourself in the Partner Console, with a cluster scope that includes your
 cluster ID: see [Mint a join key](./07_gateway_self_enrollment.md#mint-a-join-key).
-Join keys need gateway v1.3.2 or later; with chart 0.5.0 or later run v1.3.4 or
-later (see [Requirements](#requirements)). Have a per-gateway API key
-(`ogw_live_…`) instead? See [Legacy API key](#legacy-api-key). Ask Optimum for a
-**digest**, not a tag: a tag can be repointed, a digest cannot.
+With chart 0.5.0 or later, run gateway v2.0.0 (see [Requirements](#requirements)).
+**On Hoodi, v2.0.0 is a hard release**: set `gateway.clusterId` to
+`optimum_ethereum_hoodi_v0_2` (Mainnet stays `optimum_ethereum_mainnet_v0_1`).
+v1.3.4 and earlier are unsupported.
+Have a per-gateway API key (`ogw_live_…`) instead? See [Legacy API key](#legacy-api-key).
+Ask Optimum for a **digest**, not a tag: a tag can be repointed, a digest cannot.
 
 ## Requirements
 
 * **Kubernetes 1.25+**, **Helm 3.8+**
-* Chart **0.5.0+** with gateway **v1.3.4+**: older images ignore the chart's
-  loopback telemetry bind and serve 48123 on every node IP. Join keys alone
-  work from v1.3.2
-* A node with a **public IP**
-* Inbound **TCP 33213** open to that node from the internet — this is the
-  Optimum network (mump2p) port and the gateway is unusable without it
+* Chart **0.5.0+** with gateway **v2.0.0**. Chart 0.5.0+ mounts the `/dev/shm`
+  `Memory` `emptyDir` required by v2.0.0 (`rlncServer.enabled: true`,
+  `rlncServer.shmSizeLimit: 1Gi`) and binds telemetry (`48123`) to node loopback.
+  v1.3.4 and earlier are unsupported.
+* **Shared memory (`/dev/shm`):** v2.0.0 requires a `Memory` `emptyDir` volume
+  mounted at `/dev/shm` (recommended `sizeLimit: 1Gi`). See
+  [Shared memory (`/dev/shm`)](#shared-memory) below if you are on an
+  older chart or custom Kubernetes manifests.
+* For the default `hostNetwork` setup: a node with a **public IP**, inbound
+  **TCP 33213** open from the internet, and a namespace permitting
+  `hostNetwork` and `hostPort` (under Pod Security Admission, **`privileged`** —
+  `baseline` blocks both). If you instead front the gateway with a dedicated TCP
+  load balancer (`agent_mump2p_announce_ip`) or run outbound-only
+  (`agent_mump2p_not_dialable`), see
+  [Networking](#networking-why-hostnetwork-is-required) below
 * The CL client able to reach the gateway on **TCP 33212** (usually in-cluster;
   no public firewall hole needed for this)
-* A namespace permitting `hostNetwork` and `hostPort`. Under Pod Security
-  Admission that means **`privileged`** — `baseline` blocks both
 * A default StorageClass supporting `ReadWriteOnce` (two small volumes hold the
   gateway's identities)
 * Outbound HTTPS to `bootstrap.getoptimum.io` and `auth.getoptimum.io`
 
 Resource use: requests `150m` CPU / `2Gi` memory, limit `4Gi` memory.
 
+## Shared memory
+
+Gateway v2.0.0 runs an in-image helper (`rlnc-server`) that exchanges RLNC
+coding buffers with the gateway over POSIX shared memory (`/dev/shm`, 20 lanes).
+Without a memory-backed volume mounted at `/dev/shm`, the container crash-loops
+at startup with:
+
+```text
+rlnc-server did not create a shared-memory lane
+```
+
+or:
+
+```text
+open /dev/shm/go_shm_rlnc_semaphore_mump2p-protocol_lane_0: no such file or directory
+```
+
+* **Official Helm chart (`0.5.0+`):** configured by default — leave
+  `rlncServer.enabled: true` and `rlncServer.shmSizeLimit: 1Gi` enabled:
+
+  ```yaml
+  rlncServer:
+    enabled: true
+    shmSizeLimit: 1Gi
+  ```
+
+* **Older Helm charts or custom Kubernetes manifests:** upgrade to chart `0.5.0+`,
+  or add a `Memory` `emptyDir` mounted at `/dev/shm` to your Pod spec (note that
+  Kubernetes counts `Memory` `emptyDir` usage against the pod's memory limit, so
+  keep the container memory limit at `4Gi` or higher):
+
+  ```yaml
+  spec:
+    template:
+      spec:
+        containers:
+          - name: optimum-gateway
+            volumeMounts:
+              - name: rlnc-shm
+                mountPath: /dev/shm
+        volumes:
+          - name: rlnc-shm
+            emptyDir:
+              medium: Memory
+              sizeLimit: 1Gi
+  ```
+
 ## Networking: why `hostNetwork` is required
 
 The gateway advertises the addresses it detects **in its own network namespace**
-to the Optimum bootstrap registry, and has **no announce-address override**
-(there is no equivalent of Lighthouse's `--enr-address` / `--nat=extip`).
+unless you set `agent_mump2p_announce_ip` (and `agent_mump2p_announce_port` when
+the published port differs), or join outbound-only with
+`agent_mump2p_not_dialable: true`. See
+[Mesh address](02_configuration.md#mesh-address).
 
-On a normal pod network it would detect and advertise the internal **pod IP**,
-register as "reachable," and then silently receive **no inbound mump2p peers** —
-a NodePort or LoadBalancer in front does not help, because there is no way to
-tell the gateway to announce that external address. Reachability comes from
-`hostNetwork`, not from a Service.
+On a normal pod network, without either setting, it detects and advertises the
+internal **pod IP**, registers as "reachable," and then silently receives **no
+inbound mump2p peers**. A NodePort or LoadBalancer in front does not help until
+the gateway is told to announce that external address.
 
-So the chart defaults to `networking.hostNetwork: true` (the K8s equivalent of
+The chart still defaults to `networking.hostNetwork: true` (the K8s equivalent of
 Docker host-mode) and one gateway per node via anti-affinity, since it binds host
-ports. Schedule it on a node with a public IP and open inbound **33213**. Do not
-open **48123**: Optimum never connects to it, and with chart 0.5.0 or later the
-gateway keeps it on the node's loopback.
+ports. That remains the default path when you do not set an announce address:
+schedule the pod on a node with a public IP and open inbound **33213**.
+
+The chart has no dedicated values for the mesh-address flags yet. Set them through
+the existing escape hatches: `gateway.extraConfig` for `agent_mump2p_announce_ip`,
+`agent_mump2p_announce_port`, and `agent_mump2p_not_dialable`, or `gateway.extraEnv`
+for `OPT_AGENT_MUMP2P_ANNOUNCE_IP`, `OPT_AGENT_MUMP2P_ANNOUNCE_PORT`, and
+`OPT_AGENT_MUMP2P_NOT_DIALABLE`:
+
+* **Dedicated TCP LoadBalancer:** publish the mesh port with its own Service per
+  gateway (the chart's headless Service also publishes the CL port `33212`, so do
+  not switch that one to `LoadBalancer`). Forward only plain TCP to
+  `agent_mump2p_port` (`33213`), set `externalTrafficPolicy: Local` so client
+  source IPs are preserved (`Cluster` rewrites the source IP and caps inbound mesh
+  peers at 8), and set `agent_mump2p_announce_ip` to the Service's external address
+  (and `agent_mump2p_announce_port` when the published port differs).
+* **Outbound-only:** when pods have no inbound mesh address, set
+  `agent_mump2p_not_dialable: true` (do not combine it with the announce flags).
+  The gateway dials out to dialable peers and requires outbound TCP egress plus
+  outbound HTTPS.
+
+Do not open **48123**: Optimum never connects to it, and with chart 0.5.0 or
+later the gateway keeps it on the node's loopback.
 
 ## Install
 
@@ -104,8 +181,10 @@ joinKey:
   existingSecret: optimum-gateway-join-key
 ```
 
-`directClPeers` is an **allowlist** — the gateway closes any connection from a
-peer not on it. A wrong peer ID or port means it talks to nothing.
+`directClPeers` is an **allowlist** by default — the gateway closes any
+connection from a peer not on it (unless `allow_non_direct_cl_peers: true` is
+set via `gateway.extraConfig` or `OPT_ALLOW_NON_DIRECT_CL_PEERS=true` via
+`gateway.extraEnv`). A wrong peer ID or port means it talks to nothing.
 
 Get your client's peer ID:
 
@@ -166,9 +245,12 @@ Healthy looks like: `status: "healthy"`, `cl: "ok"`, `cl_peers: 1`, and
 going ready. On a `stream_only` deployment `cl` reads `skipped` and `cl_peers`
 prints `null` (the check carries no value), while `status` is still `"healthy"`.
 
-In `self_info`, `multiaddrs` must contain a **public IP**. If it only shows a
-private or pod address (`10.x`), nothing outside your cluster can dial you and
-`mump2p_peers` will stay at 0.
+`libp2p.multiaddrs` is the CL listener on `33212`. A private or pod address
+there does not say whether mesh peers can dial this gateway. Read the mesh
+startup log and `mump2p_peers`. On the default `hostNetwork` setup the log line
+is `mump2p advertised addresses`. With `agent_mump2p_announce_ip` it is
+`using configured mump2p announce address`. With `agent_mump2p_not_dialable` it
+is `mump2p outbound-only`. In each case `mump2p_peers` should be at least 1.
 
 For the full meaning of each `/health` and `self_info` field, see
 [Telemetry & Monitoring](./03_telemetry.md).
@@ -176,7 +258,9 @@ For the full meaning of each `/health` and `self_info` field, see
 ## Upgrade, rollback, uninstall
 
 When Optimum sends a new image digest, put it in `image.digest` in your values
-file (gateway v1.3.4 or later with chart 0.5.0 or later), then:
+file (gateway v2.0.0 with chart 0.5.0 or later; on **Hoodi**, also update
+`gateway.clusterId` to `optimum_ethereum_hoodi_v0_2` and ensure
+`rlncServer.enabled: true`), then:
 
 ```bash
 helm upgrade  gateway $CHART --version $VER -n optimum -f my-values.yaml
@@ -213,7 +297,7 @@ gateway generates its own keypair, enrolls it with Optimum, and writes
 mump2p identity volume. Later boots reuse it without spending another join-key
 use. Keep the join-key Secret for the gateway's lifetime: the gateway only uses
 its enrollment while `OPT_JOIN_KEY` is set, and the pod does not start without
-the Secret. Needs chart 0.5.0 or later, and gateway v1.3.4 or later as in
+the Secret. Needs chart 0.5.0 or later, and gateway v2.0.0 as in
 [Requirements](#requirements). See
 [Gateway Self-Enrollment](07_gateway_self_enrollment.md).
 
@@ -238,7 +322,7 @@ create the Secret with key `api-key` and set `apiKey.existingSecret` instead of
 `joinKey`. `gateway.gatewayId` is ignored there; the key carries the identity.
 
 To move an installed gateway to a join key, create the join-key Secret, make
-sure `image.digest` is gateway v1.3.4 or later, then swap `apiKey` for `joinKey`
+sure `image.digest` is gateway v2.0.0, then swap `apiKey` for `joinKey`
 in your values and `helm upgrade` to chart 0.5.0 or later. The gateway keeps its
 peer ID but enrolls as a new credential. If the old API key carries the same
 label in the console, Optimum either revokes it at enrollment (same type and
@@ -290,6 +374,7 @@ Kubernetes-specific symptoms below. For gateway behaviour that isn't K8s-specifi
 |---|---|
 | `helm install` fails naming a value | That value is required — the message says which |
 | `helm install` says deployed but there are no pods | Pod Security is rejecting them. `kubectl -n optimum describe rs -l app.kubernetes.io/instance=gateway` — if it mentions `violates PodSecurity`, the namespace needs `privileged` |
+| `CrashLoopBackOff` with `rlnc-server did not create a shared-memory lane` or `open /dev/shm/go_shm_rlnc_semaphore_…: no such file or directory` | Missing or undersized `/dev/shm` mount. Ensure `rlncServer.enabled: true` and `rlncServer.shmSizeLimit: 1Gi` in chart 0.5.0+, or mount a `Memory` `emptyDir` (`sizeLimit: 1Gi`) at `/dev/shm` in custom manifests (see [Shared memory (`/dev/shm`)](#shared-memory)) |
 | `CrashLoopBackOff` immediately (API key) | Usually a rejected API key: `kubectl logs` will show `api key not recognized (401)` |
 | Logs show `enroll gateway` and `401` | The join key is unknown, expired, exhausted, or revoked, or the node clock is off. Check its badge under **Enrollment keys** in the console |
 | Logs show `409` `label_conflict`, another gateway uses the label | A second live gateway (or a legacy API key Optimum did not revoke at enrollment) has the same `gateway.gatewayId` (or release full name). Give this one a unique `gateway.gatewayId`; do not revoke the other credential |
@@ -297,9 +382,10 @@ Kubernetes-specific symptoms below. For gateway behaviour that isn't K8s-specifi
 | Logs show `409` `gateway_key_limit` | Your org is at its live-credential cap. Revoke unused credentials |
 | Join-key pod crash-loops with `initial JWT mint failed` and `api key not recognized (401)` | The node clock is off (sync NTP first), or the enrolled credential was revoked. Only once the console shows it revoked: set `replicaCount: 0`, delete `enrollment.json` from the root of the `<release full name>-mump2p-identity` PVC (or your `persistence.mump2p.existingClaim`) with a one-off pod that mounts it, then restore `replicaCount: 1` to re-enroll with the same peer ID. That spends a join-key use, so the key in the Secret must still be valid |
 | `cl_peers: 0` | `directClPeers` wrong, **or** your CL client was never pointed at the gateway (see above) |
-| `mump2p_peers: 0` after a few minutes | Inbound **33213** is not reachable from the internet |
+| `mump2p_peers: 0` after a few minutes | Inbound **33213** is not reachable from the internet (or `agent_mump2p_announce_ip`/`port` does not match the TCP LoadBalancer, or outbound TCP egress is blocked in `agent_mump2p_not_dialable` mode) |
+| `mump2p_peers` stays capped around 8 behind a LoadBalancer Service | `externalTrafficPolicy: Cluster` rewrites the client source IP (mesh caps at 8 connections per source IPv4 or IPv6 `/56`). Set `externalTrafficPolicy: Local` |
 | `mump2p_peers: 0` after a join-key enrollment, port open | The join key's cluster scope does not include `gateway.clusterId`. The enrolled credential keeps that scope: put a correctly scoped join key in the Secret, revoke the credential, and remove `enrollment.json` as above |
-| `multiaddrs` shows only private IPs | The node has no public IP, or `networking.hostNetwork` was disabled — it must stay `true` |
+| `libp2p.multiaddrs` shows only private IPs | That field is the CL listener (`33212`), not the mesh address. Mesh reachability is the startup log (`mump2p advertised addresses`, `using configured mump2p announce address`, or `mump2p outbound-only`) and `mump2p_peers` |
 | Pod stuck `Pending` | No node with capacity; the chart also keeps one gateway per node |
 
 ## Getting help

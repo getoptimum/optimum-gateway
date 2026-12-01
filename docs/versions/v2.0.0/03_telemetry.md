@@ -20,7 +20,7 @@
 {
   "status": "healthy",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
-  "version": "v1.3.4",
+  "version": "v2.0.0",
   "commit_hash": "a0b2bc1",
   "uptime_seconds": 1639,
   "checks": {
@@ -71,11 +71,11 @@ Leave `stream_only` gateways out of the `cl_peers` alert. The gauge stays 0 ther
   "chain": "hoodi",
   "commit_hash": "a0b2bc1",
   "fork_digest": "c6ecb76c",
-  "gateway_cluster_id": "optimum_ethereum_hoodi_v0_1",
+  "gateway_cluster_id": "optimum_ethereum_hoodi_v0_2",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
   "paired_with": "partner",
   "remote_url": "bootstrap.getoptimum.io",
-  "version": "v1.3.4",
+  "version": "v2.0.0",
   "skip_messages_from_self": true,
   "peer_id": "12D3KooWNKZuPvVw5Sfnbq3nvyukxmhBBPZUXHeqzwcehmmwnKcR",
   "libp2p": {
@@ -103,20 +103,28 @@ Leave `stream_only` gateways out of the `cl_peers` alert. The gauge stays 0 ther
   },
   "rlnc_config": {
     "forward_shard_threshold": 0.75,
+    "heartbeat_ms": 250,
+    "max_shard_size": 4096,
+    "mesh_degree_max": 24,
+    "mesh_degree_min": 12,
+    "mesh_degree_target": 16,
     "publisher_shard_multiplier": 1.2,
     "random_message_size_bytes": 512,
+    "redundancy_fraction": 1.5,
+    "relay_credit_multiplier": 5,
+    "rlnc_k": 16,
     "rlnc_shard_factor": 4
   }
 }
 ```
 
-Use a multiaddr from `libp2p.multiaddrs` that is reachable from your CL host and `peer_id` when configuring your CL client: `--peer=/ip4/YOUR_IP/tcp/33212/p2p/YOUR_PEER_ID`.
+Use a multiaddr from `libp2p.multiaddrs` that is reachable from your CL host and `peer_id` when configuring your CL client: `--peer=/ip4/YOUR_IP/tcp/33212/p2p/YOUR_PEER_ID`. `libp2p.multiaddrs` is the CL listener (`33212`); mesh connectivity is reported under `mump2p.total_peers`, and any configured `agent_mump2p_announce_ip` or `agent_mump2p_not_dialable` mode is logged at startup.
 
 ## Gateway Metrics
 
 **Endpoint:** `GET /metrics`
 
-Metrics are labeled with `gateway_id` and `gateway_cluster_id`. See [Metrics Reference](metrics.md) for the full list. Consumer block-stream series (`mump2p_stream_*`) appear when `stream_enable` is true.
+Metrics are labeled with `gateway_id` and `gateway_cluster_id`. Alongside `mump2p_gateway_*`, v2.0.0 exposes mump2p v2 protocol (`mump2p_rlnc_*`, `mump2p_config_info`, `mump2p_node_up_info`) and shared-memory (`mump2p_shm_*`) series. See [Metrics Reference](metrics.md) for the full list. Consumer block-stream series (`mump2p_stream_*`) appear when `stream_enable` is true.
 
 **CL connected:** When a CL client connects, `mump2p_gateway_cl_peers` goes from 0 to >=1. Messages flow on both block and attestation topics.
 
@@ -300,7 +308,7 @@ providers:
 Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
 
 <details>
-<summary><strong>Click to expand: Partner Dashboard JSON (v1.3.4)</strong></summary>
+<summary><strong>Click to expand: Partner Dashboard JSON (v2.0.0)</strong></summary>
 
 ```json
 {
@@ -320,7 +328,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
       }
     ]
   },
-  "description": "Partner-facing dashboard for Optimum Gateway v1.3.4. All metrics sourced from the gateway /metrics endpoint. Select your Prometheus datasource and Network (Hoodi or Mainnet), then your gateway (by gateway_label).",
+  "description": "Partner-facing dashboard for Optimum Gateway v2.0.0. All metrics sourced from the gateway /metrics endpoint. Select your Prometheus datasource and Network (Hoodi or Mainnet), then your gateway (by gateway_label).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -1783,7 +1791,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
   "tags": [
     "optimum",
     "partner",
-    "v1.3.4"
+    "v2.0.0"
   ],
   "templating": {
     "list": [
@@ -1864,7 +1872,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Optimum Gateway - Partner Dashboard (v1.3.4)",
+  "title": "Optimum Gateway - Partner Dashboard (v2.0.0)",
   "uid": "partner-gateway-v1"
 }
 ```
