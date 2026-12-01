@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +32,18 @@ var (
 	confFile = flag.String("config", "config/app_conf.yml", "Path to the configuration file (YAML format). If not provided, environment variables will be used.")
 )
 
+// lateLokiWriter discards writes until a LokiWriter is stored after auth succeeds.
+type lateLokiWriter struct {
+	atomic.Pointer[telemetry.LokiWriter]
+}
+
+func (l *lateLokiWriter) Write(p []byte) (int, error) {
+	if w := l.Load(); w != nil {
+		return w.Write(p)
+	}
+	return len(p), nil
+}
+
 func main() {
 	flag.Parse()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -38,34 +51,37 @@ func main() {
 	if err != nil {
 		logger.NewAppSLogger(logger.Production).Fatal("unable to load config", err)
 	}
-	appLogger := logger.NewAppSLogger(logger.LogMode(appConf.LogLevel),
-		logger.WithGatewayID(appConf.GatewayID),
-		logger.WithClusterID(appConf.GatewayClusterID),
-	)
-
-	// Create rotating file writer for debug logs
-	rotatingFile, err := commonio.NewRotatingFileWriter("/gateway/logs/gateway-debug.log", commonio.DefaultMaxFileSize)
-	if err != nil {
-		// Fall back to stdout-only logging if file creation fails
-		appLogger.Error("failed to create rotating log file", err)
-		rotatingFile = nil
-	}
-
-	// Initialize logger with stdout and rotating file
-	var writers []io.Writer
-	writers = append(writers, os.Stdout)
-	if rotatingFile != nil {
+	// One logger for the whole process: stdout, the debug file, and a late-bound
+	// Loki sink attached only after auth succeeds.
+	writers := []io.Writer{os.Stdout}
+	rotatingFile, fileErr := commonio.NewRotatingFileWriter("/gateway/logs/gateway-debug.log", commonio.DefaultMaxFileSize)
+	if fileErr == nil {
 		writers = append(writers, rotatingFile)
 		defer rotatingFile.Close()
 	}
 
+	var lokiSink *lateLokiWriter
+	if appConf.RemotePushEnable {
+		lokiSink = &lateLokiWriter{}
+		writers = append(writers, lokiSink)
+	}
+
+	l := logger.InitLogger(writers,
+		logger.LogMode(appConf.LogLevel),
+		logger.WithGatewayID(appConf.GatewayID),
+		logger.WithClusterID(appConf.GatewayClusterID),
+	)
+	if fileErr != nil {
+		l.Error("failed to create rotating log file", fileErr)
+	}
+
 	// Initialize auth manager.
-	authMgr, err := auth_token.New(ctx, appLogger, appConf)
+	authMgr, err := auth_token.New(ctx, l, appConf)
 	if err != nil {
-		appLogger.Fatal("unable to initialize auth_token manager", err)
+		l.Fatal("unable to initialize auth_token manager", err)
 	}
 	if _, mintErr := authMgr.Token(ctx); mintErr != nil {
-		appLogger.Fatal("initial JWT mint failed", mintErr)
+		l.Fatal("initial JWT mint failed", mintErr)
 	}
 
 	// Resolve the JWT-sourced identity. When auth is enabled, the JWT's
@@ -79,33 +95,23 @@ func main() {
 		gatewayType = c.Type.String()
 		orgID = authMgr.OperatorID()
 	}
-	// Loki labels and the logger field are copied at construction. Set the
-	// subject first so both match the identity InitRuntime records.
 	if gatewayID != "" {
 		appConf.GatewayID = gatewayID
+		l = l.With(logger.WithGatewayID(gatewayID))
 	}
 
 	// remote_push_enable currently requires telemetry_enable=true because Mimir
 	// push depends on the Prometheus registry initialized by InitMetrics.
+	// Only construct and attach Loki after the initial JWT mint has succeeded.
 	var lokiWriter *telemetry.LokiWriter
-	if appConf.RemotePushEnable {
-		if authMgr.IsEnabled() {
-			// operator_id comes from the /auth/token response body, not the JWT.
-			lokiWriter = telemetry.NewLokiWriter(appConf, authMgr.OperatorID(), appLogger)
-			writers = append(writers, lokiWriter)
-		} else {
-			appLogger.Info("remote_push_enable is true but auth is disabled — loki push disabled")
-		}
+	if appConf.RemotePushEnable && authMgr.IsEnabled() {
+		// operator_id comes from the /auth/token response body, not the JWT.
+		// Use a stdout-only logger for Loki's own error logs to avoid write recursion.
+		lokiWriter = telemetry.NewLokiWriter(appConf, authMgr.OperatorID(), logger.NewAppSLogger(logger.LogMode(appConf.LogLevel)))
+		lokiSink.Store(lokiWriter)
+	} else if appConf.RemotePushEnable {
+		l.Info("remote_push_enable is true but auth is disabled — loki push disabled")
 	}
-
-	l := logger.InitLogger(writers,
-		logger.LogMode(appConf.LogLevel),
-		logger.WithGatewayID(appConf.GatewayID),
-		logger.WithClusterID(appConf.GatewayClusterID),
-	)
-	// Install this before Start and InitRuntime. Both launch goroutines that
-	// log through the auth manager, and the field is a plain assignment.
-	authMgr.SetLogger(l)
 	if err = appConf.InitRuntime(ctx, l, chainID, gatewayID, gatewayType, orgID, authMgr.DynamicConfigToken); err != nil {
 		l.Fatal("unable to initialize runtime", err)
 	}
