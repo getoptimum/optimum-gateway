@@ -21,14 +21,13 @@ import (
 // up with the test.
 func newStreamPublishHarness(t *testing.T, gwType commonentities.GatewayType, prepare ...func(*test_utils.LocalBootstrapServer)) (svc *Service, clSub *libp2ppubsub.Subscription, events *streamhub.Subscription) {
 	t.Helper()
-	const topic = testBlockTopic
 	telemetry.ResetHealth()
 	t.Cleanup(telemetry.ResetHealth)
 	svc, _ = newGatewayOfType(t, gwType, prepare...)
 	t.Cleanup(svc.messagesMap.Close)
 	svc.nodeMumP2P = test_utils.NewTestNode(t.Context(), t, svc.log, "stream-publish", t.TempDir())
-	require.NoError(t, svc.nodeMumP2P.SubscribeTopic(topic))
-	clSub = joinCLTopic(t, svc, topic)
+	require.NoError(t, svc.nodeMumP2P.SubscribeTopic(testBlockTopic))
+	clSub = joinCLTopic(t, svc, testBlockTopic)
 	svc.streamHub = streamhub.New()
 	events = svc.streamHub.Subscribe(4)
 	t.Cleanup(events.Close)

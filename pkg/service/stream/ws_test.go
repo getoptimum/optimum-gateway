@@ -389,9 +389,8 @@ func TestWS_FailedRefreshClosesWithReason(t *testing.T) {
 	waitSubscribed(t, hub, 0)
 }
 
-// TestWS_FailedRefreshWhileEventsFlowClosesWithReason: the read pump and the
-// send loop run concurrently, yet the rejected refresh still ends in one 1008
-// Close written by the send loop.
+// TestWS_FailedRefreshWhileEventsFlowClosesWithReason: a rejected refresh still
+// ends in a 1008 Close with its reason while events flow.
 func TestWS_FailedRefreshWhileEventsFlowClosesWithReason(t *testing.T) {
 	// given
 	auth := newSubjectAuth(map[string]string{testTok1: testSubject})

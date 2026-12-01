@@ -199,8 +199,9 @@ func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv
 			return
 		}
 		push := len(m.GetBlock()) > 0
+		t := m.GetToken()
 		var id Identity
-		if t := m.GetToken(); t != "" {
+		if t != "" {
 			var ok bool
 			if id, ok = auth.refresh(t); !ok {
 				if push {
@@ -216,7 +217,7 @@ func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv
 		// CanPublish comes from a fresh verification on every push: the refresh
 		// above, or a re-verify of the stored token, so a revoked token or a
 		// downgraded grant is caught here.
-		if m.GetToken() == "" {
+		if t == "" {
 			id, err = auth.auth.Authenticate(*auth.token.Load())
 		}
 		if err != nil || publisher == nil || !id.CanPublish {
