@@ -1,10 +1,12 @@
 package stream
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
+	"github.com/getoptimum/optimum-common/pkg/chain"
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
 	"github.com/getoptimum/optimum-gateway/pkg/service/auth_token"
@@ -26,11 +29,11 @@ func testAuth(t *testing.T, requireAuth bool) (ConsumerAuthenticator, *test_util
 	t.Helper()
 	rig := test_utils.NewAuthTestRig(t)
 	if !requireAuth {
-		return NewConsumerAuthenticator(nil, false), rig
+		return NewConsumerAuthenticator(nil, chain.ChainMainnet, false), rig
 	}
 	m, err := auth_token.New(t.Context(), logger.NewAppSLogger(logger.Debug), rig.AppCfg(t))
 	require.NoError(t, err)
-	return NewConsumerAuthenticator(m, true), rig
+	return NewConsumerAuthenticator(m, chain.ChainMainnet, true), rig
 }
 
 func newWSTestServer(t *testing.T, cfg *Config, requireAuth bool) (ts *httptest.Server, s *Server, hub *streamhub.Service, rig *test_utils.AuthTestRig) {
@@ -45,7 +48,7 @@ func newWSTestServer(t *testing.T, cfg *Config, requireAuth bool) (ts *httptest.
 }
 
 // newWSTestServerWithAuth is the same rig with a caller-supplied
-// authenticator, for the re-auth modes.
+// authenticator, for re-auth and refresh tests.
 func newWSTestServerWithAuth(t *testing.T, cfg *Config, authenticator ConsumerAuthenticator) (*httptest.Server, *streamhub.Service) {
 	t.Helper()
 	hub := streamhub.New()
@@ -340,38 +343,24 @@ func TestWS_AcceptsRefreshedTokenMidStream(t *testing.T) {
 	require.Equal(t, 1, hub.SubscriberCount(), "a refresh must not churn the subscription")
 }
 
-// TestWS_ReauthEnforceClosesWithReason covers the only close frame this
-// transport sends; the code is all that distinguishes an auth cut from a drop.
-func TestWS_ReauthEnforceClosesWithReason(t *testing.T) {
-	auth := &revocableAuth{}
-	ts, hub := newWSTestServerWithAuth(t, &Config{
-		ReauthMode: ReauthEnforce, ReauthInterval: 20 * time.Millisecond,
-	}, auth)
-	conn, _, err := dial(ts, "", "any-token")
-	require.NoError(t, err)
-	defer conn.Close()
-
-	waitSubscribed(t, hub, 1)
-	auth.revoked.Store(true)
-
+// requireClose1008 reads until the server ends the connection and checks the
+// close frame; the code is all that distinguishes an auth cut from a drop.
+func requireClose1008(t *testing.T, conn *websocket.Conn, reason string) {
+	t.Helper()
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		if _, _, rerr := conn.ReadMessage(); rerr != nil {
 			require.True(t, websocket.IsCloseError(rerr, websocket.ClosePolicyViolation),
 				"expected a 1008 close, got %v", rerr)
-			require.ErrorContains(t, rerr, "token expired, refresh required")
-			break
+			require.ErrorContains(t, rerr, reason)
+			return
 		}
 	}
-	waitSubscribed(t, hub, 0)
 }
 
-func TestWS_ReauthObserveKeepsStream(t *testing.T) {
+func TestWS_FailedReauthClosesWithReason(t *testing.T) {
 	auth := &revocableAuth{}
-	ts, hub := newWSTestServerWithAuth(t, &Config{
-		ReauthMode: ReauthObserve, ReauthInterval: 20 * time.Millisecond,
-		HeartbeatInterval: 20 * time.Millisecond,
-	}, auth)
+	ts, hub := newWSTestServerWithAuth(t, &Config{ReauthInterval: 20 * time.Millisecond}, auth)
 	conn, _, err := dial(ts, "", "any-token")
 	require.NoError(t, err)
 	defer conn.Close()
@@ -379,18 +368,15 @@ func TestWS_ReauthObserveKeepsStream(t *testing.T) {
 	waitSubscribed(t, hub, 1)
 	auth.revoked.Store(true)
 
-	require.NotNil(t, readFrameUntil(t, conn, frameTypeHeartbeat))
-	hub.Emit(sampleEvent())
-	require.EqualValues(t, 42, readFrameUntil(t, conn, frameTypeBlock)["slot"])
-	require.Equal(t, 1, hub.SubscriberCount())
+	requireClose1008(t, conn, "token expired, refresh required")
+	waitSubscribed(t, hub, 0)
 }
 
-// TestWS_RefreshRejectsInvalidToken reaches the writer's Authenticate failure
-// branch: a token that does not verify is counted, dropped, and not fatal.
-func TestWS_RefreshRejectsInvalidToken(t *testing.T) {
-	auth := newSubjectAuth(map[string]string{"tok-1": testSubject})
-	ts, hub := newWSTestServerWithAuth(t, &Config{HeartbeatInterval: 20 * time.Millisecond}, auth)
-	conn, _, err := dial(ts, "", "tok-1")
+// TestWS_FailedRefreshClosesWithReason: a token that does not verify ends the stream.
+func TestWS_FailedRefreshClosesWithReason(t *testing.T) {
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject})
+	ts, hub := newWSTestServerWithAuth(t, &Config{}, auth)
+	conn, _, err := dial(ts, "", testTok1)
 	require.NoError(t, err)
 	defer conn.Close()
 
@@ -399,23 +385,93 @@ func TestWS_RefreshRejectsInvalidToken(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, bad))
 
-	// WriteMessage does not wait for the read pump, so the authentication
-	// attempt is the only proof the branch ran.
-	require.Eventually(t, func() bool { return auth.authenticated("not-a-token") > 0 },
-		3*time.Second, 5*time.Millisecond, "the refresh was never read")
+	requireClose1008(t, conn, "token refresh rejected")
+	waitSubscribed(t, hub, 0)
+}
+
+// TestWS_FailedRefreshWhileEventsFlowClosesWithReason: a rejected refresh still
+// ends in a 1008 Close with its reason while events flow.
+func TestWS_FailedRefreshWhileEventsFlowClosesWithReason(t *testing.T) {
+	// given
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject})
+	ts, hub := newWSTestServerWithAuth(t, &Config{}, auth)
+	conn, _, err := dial(ts, "", testTok1)
+	require.NoError(t, err)
+	defer conn.Close()
+	waitSubscribed(t, hub, 1)
+
+	ctx, stop := context.WithCancel(t.Context())
+	var emitter sync.WaitGroup
+	emitter.Go(func() {
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				hub.Emit(sampleEvent())
+			}
+		}
+	})
+	t.Cleanup(func() { stop(); emitter.Wait() })
+	readFrameUntil(t, conn, frameTypeBlock) // events are flowing before the refresh
+
+	// when
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"token":"not-a-token"}`)))
+
+	// then
+	requireClose1008(t, conn, "token refresh rejected")
+	waitSubscribed(t, hub, 0)
+}
+
+// TestWS_RefreshRejectsDifferentSubject: a valid token for another subject ends the stream.
+func TestWS_RefreshRejectsDifferentSubject(t *testing.T) {
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject, testTok2: "sub-2"})
+	ts, hub := newWSTestServerWithAuth(t, &Config{}, auth)
+	conn, _, err := dial(ts, "", testTok1)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	waitSubscribed(t, hub, 1)
+	other, err := json.Marshal(map[string]string{"token": testTok2})
+	require.NoError(t, err)
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, other))
+
+	requireClose1008(t, conn, "token refresh rejected")
+	waitSubscribed(t, hub, 0)
+}
+
+// TestWS_ReauthChecksRefreshedToken: after an accepted refresh the original
+// token is no longer consulted, and the refreshed one ends the stream.
+func TestWS_ReauthChecksRefreshedToken(t *testing.T) {
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject, testTok2: testSubject})
+	ts, hub := newWSTestServerWithAuth(t, &Config{ReauthInterval: 20 * time.Millisecond}, auth)
+	conn, _, err := dial(ts, "", testTok1)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	waitSubscribed(t, hub, 1)
+	refresh, err := json.Marshal(map[string]string{"token": testTok2})
+	require.NoError(t, err)
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, refresh))
+	require.Eventually(t, func() bool { return auth.authenticated(testTok2) >= 2 },
+		3*time.Second, 5*time.Millisecond)
 
 	hub.Emit(sampleEvent())
 	require.EqualValues(t, 42, readFrameUntil(t, conn, frameTypeBlock)["slot"])
-	require.Equal(t, 1, hub.SubscriberCount(), "a bad refresh must not sever a working stream")
+
+	auth.revoke(testTok2)
+	requireClose1008(t, conn, "token expired, refresh required")
 }
 
 // TestWS_RefreshAcceptsALargeToken is the read limit's boundary: at the old
 // 1 KiB an envelope this size closed the connection instead of refreshing.
 func TestWS_RefreshAcceptsALargeToken(t *testing.T) {
 	big := "tok-" + strings.Repeat("x", 1400)
-	auth := newSubjectAuth(map[string]string{"tok-1": testSubject, big: testSubject})
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject, big: testSubject})
 	ts, hub := newWSTestServerWithAuth(t, &Config{HeartbeatInterval: 20 * time.Millisecond}, auth)
-	conn, _, err := dial(ts, "", "tok-1")
+	conn, _, err := dial(ts, "", testTok1)
 	require.NoError(t, err)
 	defer conn.Close()
 

@@ -14,7 +14,6 @@ import (
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/forks"
 	"github.com/getoptimum/optimum-gateway/pkg/service/auth_token"
 	"github.com/getoptimum/optimum-gateway/pkg/service/jwks_verifier"
-	"github.com/getoptimum/optimum-gateway/pkg/service/stream"
 	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
 
@@ -447,6 +446,7 @@ func TestStreamValidation(t *testing.T) {
 		cfg, err := config.LoadConfig("")
 		require.NoError(t, err)
 		require.False(t, cfg.StreamEnable)
+		require.False(t, cfg.StreamPublishEnable)
 		require.True(t, cfg.StreamRequireAuth)
 		// Loopback by default: enabling the stream must not, on its own,
 		// publish a consumer feed on every interface (ADR-0011 §Exposure).
@@ -497,6 +497,41 @@ func TestStreamValidation(t *testing.T) {
 		require.True(t, cfg.StreamOnly)
 	})
 
+	t.Run("stream_publish_enable rules", func(t *testing.T) {
+		cases := []struct {
+			name string
+			env  map[string]string
+			want string // empty means valid
+		}{
+			{"valid", nil, ""},
+			{"needs stream_enable", map[string]string{"OPT_STREAM_ENABLE": "false"}, "stream_publish_enable requires stream_enable"},
+			{"needs auth", map[string]string{"OPT_STREAM_REQUIRE_AUTH": "false"}, "stream_publish_enable requires stream_require_auth"},
+			{"not with stream_only", map[string]string{"OPT_STREAM_ONLY": "true"}, "stream_only: false"},
+			{"wildcard v4", map[string]string{"OPT_STREAM_GRPC_ADDR": "0.0.0.0:9100"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
+			{"empty host", map[string]string{"OPT_STREAM_GRPC_ADDR": ":9100"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
+			{"wildcard v6", map[string]string{"OPT_STREAM_GRPC_ADDR": "[::]:9100"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
+			{"hostname", map[string]string{"OPT_STREAM_GRPC_ADDR": "localhost:9601"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				base(t)
+				t.Setenv("OPT_STREAM_ENABLE", "true")
+				t.Setenv("OPT_STREAM_PUBLISH_ENABLE", "true")
+				for k, v := range tc.env {
+					t.Setenv(k, v)
+				}
+				cfg, err := config.LoadConfig("")
+				if tc.want == "" {
+					require.NoError(t, err)
+					require.True(t, cfg.StreamPublishEnable)
+					return
+				}
+				require.ErrorContains(t, err, tc.want)
+				require.ErrorContains(t, err, "stream_publish_enable")
+			})
+		}
+	})
+
 	t.Run("heartbeat on by default, may be disabled, never negative", func(t *testing.T) {
 		base(t)
 		requireUnset(t, "OPT_STREAM_HEARTBEAT_INTERVAL_SEC")
@@ -528,39 +563,20 @@ func TestStreamValidation(t *testing.T) {
 		require.Equal(t, 20, cfg.StreamKeepaliveMinTimeSec)
 	})
 
-	t.Run("reauth ships as observe", func(t *testing.T) {
+	t.Run("reauth interval defaults to 60", func(t *testing.T) {
 		base(t)
-		requireUnset(t, "OPT_STREAM_REAUTH_MODE", "OPT_STREAM_REAUTH_INTERVAL_SEC")
+		requireUnset(t, "OPT_STREAM_REAUTH_INTERVAL_SEC")
 		t.Setenv("OPT_STREAM_ENABLE", "true")
 		cfg, err := config.LoadConfig("")
 		require.NoError(t, err)
-		// Observe, not enforce: existing consumers cannot refresh in-band yet.
-		require.Equal(t, stream.ReauthObserve, cfg.StreamReauthMode)
 		require.Equal(t, 60, cfg.StreamReauthIntervalSec)
 	})
 
-	// Pins Validate's literals to the stream package's constants.
-	// pkg/service/stream imports this package, so the non-test code cannot
-	// share them and only this test stops them drifting.
-	t.Run("reauth mode accepts exactly the three modes", func(t *testing.T) {
-		for _, mode := range []string{stream.ReauthOff, stream.ReauthObserve, stream.ReauthEnforce} {
-			t.Run(mode, func(t *testing.T) {
-				base(t)
-				t.Setenv("OPT_STREAM_ENABLE", "true")
-				t.Setenv("OPT_STREAM_REAUTH_MODE", mode)
-				cfg, err := config.LoadConfig("")
-				require.NoError(t, err)
-				require.Equal(t, mode, cfg.StreamReauthMode)
-			})
-		}
-	})
-
-	t.Run("reauth mode rejects a near miss", func(t *testing.T) {
+	t.Run("a removed stream_reauth_mode setting still loads", func(t *testing.T) {
 		base(t)
 		t.Setenv("OPT_STREAM_ENABLE", "true")
-		t.Setenv("OPT_STREAM_REAUTH_MODE", "enforced")
-		_, err := config.LoadConfig("")
-		require.ErrorContains(t, err, "stream_reauth_mode")
+		_, err := config.LoadConfig(writeTempConfig(t, "stream_reauth_mode: bogus\n"))
+		require.NoError(t, err)
 	})
 
 	t.Run("reauth interval rejects zero", func(t *testing.T) {

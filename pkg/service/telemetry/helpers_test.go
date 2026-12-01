@@ -1,7 +1,6 @@
 package telemetry
 
 import (
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,8 +27,9 @@ func initTestMetricsRegistry(t *testing.T, initFns ...func()) *prometheus.Regist
 	prevNamespace := namespace
 	prevSubsystem := subsystem
 	prevEnabled := enabledMetrics
-	prevBadMsgToMum := atomic.LoadUint64(&badMsgToMum)
-	prevBadMsgToCL := atomic.LoadUint64(&badMsgToCL)
+	prevBadMsgToMum := badMsgToMum.Load()
+	prevBadMsgToCL := badMsgToCL.Load()
+	prevBadMsgToStream := badMsgToStream.Load()
 	prevLastCL := lastCLMessageAt.Load()
 	prevLastMum := lastMumMessageAt.Load()
 	prevCLWorking := clWorking.Load()
@@ -46,8 +46,9 @@ func initTestMetricsRegistry(t *testing.T, initFns ...func()) *prometheus.Regist
 	commonmetrics.SetLabeledRegistry(reg, testMetricsNamespace)
 	enabledMetrics = false
 
-	atomic.StoreUint64(&badMsgToMum, 0)
-	atomic.StoreUint64(&badMsgToCL, 0)
+	badMsgToMum.Store(0)
+	badMsgToCL.Store(0)
+	badMsgToStream.Store(0)
 	lastCLMessageAt.Store(0)
 	lastMumMessageAt.Store(0)
 	clWorking.Store(0)
@@ -67,8 +68,9 @@ func initTestMetricsRegistry(t *testing.T, initFns ...func()) *prometheus.Regist
 		namespace = prevNamespace
 		subsystem = prevSubsystem
 		enabledMetrics = prevEnabled
-		atomic.StoreUint64(&badMsgToMum, prevBadMsgToMum)
-		atomic.StoreUint64(&badMsgToCL, prevBadMsgToCL)
+		badMsgToMum.Store(prevBadMsgToMum)
+		badMsgToCL.Store(prevBadMsgToCL)
+		badMsgToStream.Store(prevBadMsgToStream)
 		lastCLMessageAt.Store(prevLastCL)
 		lastMumMessageAt.Store(prevLastMum)
 		clWorking.Store(prevCLWorking)
