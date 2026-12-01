@@ -113,12 +113,17 @@ func (s *Service) dumpServiceStat() {
 			logger.WithInt("sent_mump2p", sentMumP2P),
 			logger.WithUint64("bad_msgs_libp2p", telemetry.GetBadMessagesToCL()),
 			logger.WithUint64("bad_msgs_mump2p", telemetry.GetBadMessagesToMum()),
+			logger.WithUint64("bad_msgs_stream", telemetry.GetBadMessagesToStream()),
 		)
 		for topic, badMessages := range telemetry.GetCLSSZErrors() {
 			s.log.Info("failed ssz decode from CL", logger.WithTopic(topic), logger.WithUint64("count", badMessages))
 		}
 		for topic, badMessages := range telemetry.GetMumSSZErrors() {
 			s.log.Info("failed ssz decode from mump2p", logger.WithTopic(topic), logger.WithUint64("count", badMessages))
+		}
+
+		for topic, badMessages := range telemetry.GetStreamSSZErrors() {
+			s.log.Info("failed ssz decode from stream", logger.WithTopic(topic), logger.WithUint64("count", badMessages))
 		}
 
 		<-ticker.C

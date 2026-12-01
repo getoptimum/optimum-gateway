@@ -70,7 +70,7 @@ type Service struct {
 	srvForkMgr      *forks.Service
 	srvBootstrapper *bootstrapper.Service
 
-	lastBlockReceivedAt atomic.Int64 // Unix ms — stamped on every beacon block from any source
+	lastBlockReceivedAt atomic.Int64 // Unix ms — stamped on libp2p blocks and mump2p blocks from another node
 	startedAt           time.Time    // wall-clock time the service was created
 
 	streamHub *streamhub.Service // consumer block-stream fan-out (ADR-0011); nil disables it

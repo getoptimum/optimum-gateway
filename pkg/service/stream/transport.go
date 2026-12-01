@@ -2,6 +2,7 @@ package stream
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/getoptimum/optimum-common/pkg/logger"
@@ -12,14 +13,6 @@ import (
 const (
 	defaultMaxConns       = 256
 	defaultMaxConnsPerSub = 8
-)
-
-// Re-auth modes: off skips re-verification, observe counts a failure and keeps
-// the stream, enforce closes it. Observe ships first so a fleet is measured.
-const (
-	ReauthOff     = "off"
-	ReauthObserve = "observe"
-	ReauthEnforce = "enforce"
 )
 
 // defaultReauthInterval paces re-verification of the presented token.
@@ -53,9 +46,6 @@ func withDefaults(in *Config) Config {
 	if cfg.ReauthInterval <= 0 {
 		cfg.ReauthInterval = defaultReauthInterval
 	}
-	if cfg.ReauthMode == "" {
-		cfg.ReauthMode = ReauthObserve
-	}
 	if cfg.Limiter == nil {
 		cfg.Limiter = NewConnLimiter(cfg.MaxConns, cfg.MaxConnsPerSub)
 	}
@@ -79,71 +69,45 @@ func stopTicker(t *time.Ticker) {
 	}
 }
 
-// reauthInterval is 0 when re-auth is off, which optionalTicker reads as
-// disabled, so the mode needs no second branch at the call sites.
-func (c *Config) reauthInterval() time.Duration {
-	if c.ReauthMode == ReauthOff {
-		return 0
-	}
-	return c.ReauthInterval
-}
-
 // connAuth is one connection's auth policy, shared by both transports so only
 // the way a stream ends stays transport-specific.
 type connAuth struct {
-	cfg     *Config
 	auth    ConsumerAuthenticator
 	log     logger.AppLogger
 	subject string
-	failing bool
+	// token is the latest accepted token. The receive side stores refreshes
+	// and the send loop's re-auth tick reads it.
+	token atomic.Pointer[string]
 }
 
-// accept reports whether a refresh may replace the current token. It may only
-// re-prove the admitted subject, which owns the cap slot and the log lines.
-func (c *connAuth) accept(candidate string) bool {
+// refresh stores a refreshed token and reports whether the stream may go on.
+// It may only re-prove the admitted subject, which owns the cap slot and the
+// log lines; any other outcome must end the stream.
+func (c *connAuth) refresh(candidate string) (Identity, bool) {
 	got, err := c.auth.Authenticate(candidate)
-	if err != nil || got != c.subject {
+	if err != nil || got.Subject != c.subject {
 		telemetry.RecordStreamAuthFailure()
-		return false
+		c.log.Error("closing consumer stream, token refresh rejected", err,
+			logger.WithString("subject", c.subject))
+		return Identity{}, false
 	}
-	return true
+	c.token.Store(&candidate)
+	return got, true
 }
 
-// reverify re-checks the presented token and reports whether to cut the stream.
-// The verifier checks exp, so expiry needs no tracking here.
-func (c *connAuth) reverify(token string) (cut bool) {
-	_, err := c.auth.Authenticate(token)
-	if err == nil {
-		c.failing = false
+// reverify re-checks the latest accepted token and reports whether to cut the
+// stream. The verifier checks exp, so expiry needs no tracking here.
+func (c *connAuth) reverify() (cut bool) {
+	tok := c.token.Load()
+	_, err := c.auth.Authenticate(*tok)
+	// A refresh that landed during the check wins; the next tick verifies it.
+	if err == nil || c.token.Load() != tok {
 		return false
 	}
 	telemetry.RecordStreamReauthFailure()
-	if c.cfg.ReauthMode == ReauthEnforce {
-		c.log.Error("closing consumer stream, token no longer verifies (enforce mode)", err,
-			logger.WithString("subject", c.subject))
-		return true
-	}
-	// Transition only: observe mode exists to learn which consumers have not
-	// adopted refresh, and the metric cannot name them.
-	if !c.failing {
-		c.failing = true
-		c.log.Error("consumer stream token no longer verifies, keeping stream (observe mode)", err,
-			logger.WithString("subject", c.subject))
-	}
-	return false
-}
-
-// offerLatest replaces any queued value so the newest token wins, never
-// blocking: a dropped intermediate token costs nothing, the client refreshes.
-func offerLatest(ch chan string, v string) {
-	select {
-	case <-ch:
-	default:
-	}
-	select {
-	case ch <- v:
-	default:
-	}
+	c.log.Error("closing consumer stream, token no longer verifies", err,
+		logger.WithString("subject", c.subject))
+	return true
 }
 
 // normalizeMode defaults empty to metadata and reports whether the value is allowed.

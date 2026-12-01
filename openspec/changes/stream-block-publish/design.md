@@ -170,9 +170,10 @@ gateway cannot cheaply reject a block of the other fork. Accepted risk below.
 ### D7. Config
 `StreamPublishEnable bool yaml:"stream_publish_enable" env:"OPT_STREAM_PUBLISH_ENABLE" default:"false"`.
 `Validate` rejects it with `stream_enable` off, `stream_require_auth` off,
-`stream_only` on, or a `stream_grpc_addr` whose host fails the existing
-`isLoopbackHost` (an empty host, `0.0.0.0` and `[::]` fail); each error names
-both settings. Push targets the CL and `stream_only` has no CL host, so that error
+`stream_only` on, or a `stream_grpc_addr` whose host is not a loopback IP
+literal (`net.ParseIP(host).IsLoopback()`: an empty host, `0.0.0.0`, `[::]` and
+hostnames such as `localhost` fail, because a hostname can resolve elsewhere);
+each error names both settings. Push targets the CL and `stream_only` has no CL host, so that error
 tells the operator to set `stream_only: false`. Bringing up the CL inside
 `stream_only` would make it equal to `stream_only: false`. The pusher runs in
 the same container, and the gRPC server has no TLS, so the push token never
@@ -182,8 +183,9 @@ leaves loopback.
 - `entities.SourceStream = "stream"`.
 - `IncBlocksFirstSeen`, `IncreaseBadMessages`, `IncParseSSZError`: explicit
   `stream` branch with its own label or bucket. The periodic stats report in
-  `bg_stat.go` prints and resets the `stream` parse-error bucket and
-  bad-message counter next to the CL and mump2p ones.
+  `bg_stat.go` prints and resets the `stream` parse-error bucket and prints
+  the `stream` bad-message counter, which stays cumulative like the CL and
+  mump2p ones.
 - Bootstrapper `composeBlockTelemetry`: `SourceStream` shares the mump2p rule
   for the arrival time. On create, set `MumSeenAtMs`; leave the peer fields
   empty; do not call `RecordBlockPathArrival`. On update, set `MumSeenAtMs`

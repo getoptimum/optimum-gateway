@@ -2,7 +2,9 @@ package stream
 
 import (
 	"context"
+	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,8 +17,10 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/getoptimum/optimum-common/pkg/logger"
+	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	streamv1 "github.com/getoptimum/optimum-gateway/pkg/service/stream/v1"
 	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
+	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
 
@@ -34,12 +38,19 @@ func newGRPCTestServer(t *testing.T, cfg *Config) (client streamv1.BlockStreamSe
 // authenticator: no real token can start verifying and then stop, quickly.
 func newGRPCTestServerWithAuth(t *testing.T, cfg *Config, authenticator ConsumerAuthenticator) (streamv1.BlockStreamServiceClient, *GRPCServer, *streamhub.Service) {
 	t.Helper()
-	hub := streamhub.New()
-	srv := NewGRPCServer(hub, authenticator, cfg, logger.NewAppSLogger(logger.Debug))
+	return newGRPCTestServerWithPublisher(t, cfg, authenticator, nil)
+}
 
+// newGRPCTestServerWithPublisher is the same rig with a block publisher.
+func newGRPCTestServerWithPublisher(t *testing.T, cfg *Config, authenticator ConsumerAuthenticator, publisher BlockPublisher) (streamv1.BlockStreamServiceClient, *GRPCServer, *streamhub.Service) {
+	t.Helper()
+	hub := streamhub.New()
+	srv := NewGRPCServer(hub, authenticator, cfg, logger.NewAppSLogger(logger.Debug), publisher)
+
+	initTestMetrics(t) // before any handler runs
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.grpcSrv.Serve(lis) }()
-	t.Cleanup(srv.grpcSrv.Stop)
+	t.Cleanup(srv.grpcSrv.GracefulStop) // waits for handlers; conn.Close runs first (LIFO)
 
 	conn, err := grpc.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
@@ -67,10 +78,43 @@ func subscribeGRPC(ctx context.Context, t *testing.T, client streamv1.BlockStrea
 func TestGRPC_RejectsWithoutToken(t *testing.T) {
 	client, _, hub, _ := newGRPCTestServer(t, &Config{})
 
-	sub := subscribeGRPC(ctxDeadline(t), t, client, &streamv1.SubscribeRequest{})
-	_, err := sub.Recv()
+	// The client never sends, so a server that read first would block.
+	sub, err := client.Subscribe(ctxDeadline(t))
+	require.NoError(t, err)
+	_, err = sub.Recv()
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 	require.Zero(t, hub.SubscriberCount(), "rejected consumer must not create a subscriber")
+}
+
+// TestGRPC_FirstMessageTokenIsIgnored: a bad token in the first message does not end a stream authenticated by metadata.
+func TestGRPC_FirstMessageTokenIsIgnored(t *testing.T) {
+	client, _, hub, rig := newGRPCTestServer(t, &Config{})
+
+	sub := subscribeGRPC(authCtxDeadline(t, rig, "sub-1"), t, client, &streamv1.SubscribeRequest{Token: "not-a-jwt", Mode: "metadata"})
+	waitSubscribed(t, hub, 1)
+	hub.Emit(sampleEvent())
+	_, err := sub.Recv()
+	require.NoError(t, err)
+}
+
+func TestGRPC_InvalidModeWithValidToken(t *testing.T) {
+	client, _, hub, rig := newGRPCTestServer(t, &Config{})
+
+	sub := subscribeGRPC(authCtxDeadline(t, rig, "sub-1"), t, client, &streamv1.SubscribeRequest{Mode: "bogus"})
+	_, err := sub.Recv()
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	require.Zero(t, hub.SubscriberCount())
+}
+
+func TestGRPC_BlockOnFirstMessageIsRejectedUncounted(t *testing.T) {
+	client, _, hub, rig := newGRPCTestServer(t, &Config{})
+	before := streamPublishTotal(t)
+
+	sub := subscribeGRPC(authCtxDeadline(t, rig, "sub-1"), t, client, &streamv1.SubscribeRequest{Mode: "metadata", Block: []byte{1}})
+	_, err := sub.Recv()
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	require.Zero(t, hub.SubscriberCount())
+	require.Equal(t, before, streamPublishTotal(t))
 }
 
 func TestGRPC_DeliversFraming(t *testing.T) {
@@ -269,126 +313,289 @@ func TestGRPC_AcceptsRefreshedTokenMidStream(t *testing.T) {
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: streamToken(t, rig, "sub-1")}))
 
-	// The refresh is applied on the send loop, so the proof it did not disturb
-	// delivery is that frames keep arriving afterwards.
+	// The proof the refresh did not disturb delivery is that frames keep
+	// arriving afterwards.
 	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetHeartbeat() != nil }))
 	hub.Emit(sampleEvent())
 	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
 	require.Equal(t, 1, hub.SubscriberCount(), "a refresh must not churn the subscription")
 }
 
-// TestGRPC_RefreshRejectsBadTokenWithoutClosing: a garbage refresh is counted
-// and ignored, leaving the previous token in force.
-func TestGRPC_RefreshRejectsBadTokenWithoutClosing(t *testing.T) {
-	client, _, hub, rig := newGRPCTestServer(t, &Config{HeartbeatInterval: 20 * time.Millisecond})
-	sub := subscribeGRPC(authCtxDeadline(t, rig, "sub-1"), t, client, &streamv1.SubscribeRequest{})
+// recvEnd drains the stream until it fails and returns that error.
+func recvEnd(t *testing.T, sub grpc.BidiStreamingClient[streamv1.SubscribeRequest, streamv1.BlockEvent]) error {
+	t.Helper()
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+		if _, err := sub.Recv(); err != nil {
+			return err
+		}
+	}
+	t.Fatal("stream did not end")
+	return nil
+}
+
+// TestGRPC_FailedRefreshEndsStream: a garbage refresh ends the stream.
+func TestGRPC_FailedRefreshEndsStream(t *testing.T) {
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject})
+	client, _, hub := newGRPCTestServerWithAuth(t, &Config{}, auth)
+	sub := subscribeGRPC(bearerCtx(t, testTok1), t, client, &streamv1.SubscribeRequest{})
 	waitSubscribed(t, hub, 1)
 
 	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "not-a-jwt"}))
 
+	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
+	waitSubscribed(t, hub, 0)
+}
+
+// TestGRPC_FailedReauthEndsStream: the token stops verifying, so the stream ends.
+func TestGRPC_FailedReauthEndsStream(t *testing.T) {
+	auth := &revocableAuth{}
+	client, _, hub := newGRPCTestServerWithAuth(t, &Config{ReauthInterval: 20 * time.Millisecond}, auth)
+	sub := subscribeGRPC(ctxDeadline(t), t, client, &streamv1.SubscribeRequest{})
+	waitSubscribed(t, hub, 1)
+
+	auth.revoked.Store(true)
+
+	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
+	waitSubscribed(t, hub, 0)
+}
+
+// TestGRPC_ReauthChecksRefreshedToken: after an accepted refresh the original
+// token is no longer consulted, and the refreshed one ends the stream.
+func TestGRPC_ReauthChecksRefreshedToken(t *testing.T) {
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject, testTok2: testSubject})
+	client, _, hub := newGRPCTestServerWithAuth(t, &Config{ReauthInterval: 20 * time.Millisecond}, auth)
+	sub := subscribeGRPC(bearerCtx(t, testTok1), t, client, &streamv1.SubscribeRequest{})
+	waitSubscribed(t, hub, 1)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: testTok2}))
+	// Refresh once, then at least one re-auth tick on tok-2.
+	require.Eventually(t, func() bool { return auth.authenticated(testTok2) >= 2 },
+		3*time.Second, 5*time.Millisecond)
+
 	hub.Emit(sampleEvent())
 	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
-	require.Equal(t, 1, hub.SubscriberCount())
-}
 
-// TestGRPC_ReauthMode covers the mode switch: one revocation must count in
-// observe and close in enforce.
-func TestGRPC_ReauthMode(t *testing.T) {
-	t.Run("enforce closes the stream", func(t *testing.T) {
-		auth := &revocableAuth{}
-		client, _, hub := newGRPCTestServerWithAuth(t, &Config{
-			ReauthMode: ReauthEnforce, ReauthInterval: 20 * time.Millisecond,
-		}, auth)
-		sub := subscribeGRPC(ctxDeadline(t), t, client, &streamv1.SubscribeRequest{})
-		waitSubscribed(t, hub, 1)
-
-		auth.revoked.Store(true)
-
-		var err error
-		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
-			if _, err = sub.Recv(); err != nil {
-				break
-			}
-		}
-		require.Equal(t, codes.Unauthenticated, status.Code(err), "enforce must close once the token stops verifying")
-		waitSubscribed(t, hub, 0)
-	})
-
-	t.Run("observe keeps the stream", func(t *testing.T) {
-		auth := &revocableAuth{}
-		client, _, hub := newGRPCTestServerWithAuth(t, &Config{
-			ReauthMode: ReauthObserve, ReauthInterval: 20 * time.Millisecond,
-			HeartbeatInterval: 20 * time.Millisecond,
-		}, auth)
-		sub := subscribeGRPC(ctxDeadline(t), t, client, &streamv1.SubscribeRequest{})
-		waitSubscribed(t, hub, 1)
-
-		auth.revoked.Store(true)
-
-		// Many re-auth ticks pass, all failing; observe mode only counts them.
-		require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetHeartbeat() != nil }))
-		hub.Emit(sampleEvent())
-		require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
-		require.Equal(t, 1, hub.SubscriberCount())
-	})
-
-	t.Run("off never re-verifies", func(t *testing.T) {
-		// A surviving stream proves nothing, observe survives too. Off must
-		// never re-present the token after the handshake.
-		auth := newSubjectAuth(map[string]string{"tok-1": testSubject})
-		client, _, hub := newGRPCTestServerWithAuth(t, &Config{
-			ReauthMode: ReauthOff, ReauthInterval: 10 * time.Millisecond,
-			HeartbeatInterval: 20 * time.Millisecond,
-		}, auth)
-		sub := subscribeGRPC(bearerCtx(t, "tok-1"), t, client, &streamv1.SubscribeRequest{})
-		waitSubscribed(t, hub, 1)
-		atHandshake := auth.authenticated("tok-1")
-
-		// Several re-auth intervals worth of frames go by.
-		for range 5 {
-			require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetHeartbeat() != nil }))
-		}
-
-		require.Equal(t, atHandshake, auth.authenticated("tok-1"), "off must not re-verify")
-		require.Equal(t, 1, hub.SubscriberCount())
-	})
-}
-
-func TestOfferLatest(t *testing.T) {
-	ch := make(chan string, 1)
-
-	// Never blocks, and the newest value is the one that survives.
-	offerLatest(ch, "first")
-	offerLatest(ch, "second")
-	offerLatest(ch, "third")
-	require.Equal(t, "third", <-ch)
-	require.Empty(t, ch, "only one value is ever queued")
+	auth.revoke(testTok2)
+	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
 }
 
 // TestGRPC_RefreshRejectsDifferentSubject: the token verifies but belongs to
-// someone else. Adoption is only observable by revoking the original token.
+// someone else, which ends the stream.
 func TestGRPC_RefreshRejectsDifferentSubject(t *testing.T) {
-	auth := newSubjectAuth(map[string]string{"tok-1": testSubject, "tok-2": "sub-2"})
-	client, _, hub := newGRPCTestServerWithAuth(t, &Config{
-		ReauthMode: ReauthEnforce, ReauthInterval: 20 * time.Millisecond,
-	}, auth)
-	sub := subscribeGRPC(bearerCtx(t, "tok-1"), t, client, &streamv1.SubscribeRequest{})
+	auth := newSubjectAuth(map[string]string{testTok1: testSubject, testTok2: "sub-2"})
+	client, _, hub := newGRPCTestServerWithAuth(t, &Config{}, auth)
+	sub := subscribeGRPC(bearerCtx(t, testTok1), t, client, &streamv1.SubscribeRequest{})
 	waitSubscribed(t, hub, 1)
 
-	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-2"}))
-	// Only tok-2 authenticating proves the refresh was consumed; select picks
-	// randomly among ready cases, so another frame arriving does not.
-	require.Eventually(t, func() bool { return auth.authenticated("tok-2") > 0 },
-		3*time.Second, 5*time.Millisecond, "refresh was never processed")
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: testTok2}))
 
-	auth.revoke("tok-1")
+	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
+}
 
-	var err error
-	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
-		if _, err = sub.Recv(); err != nil {
-			break
-		}
+// pushRig starts a publish-enabled server where tok-pub holds the grant and
+// tok-ro does not, and opens a stream authenticated with the given token.
+func pushRig(t *testing.T, tok string, pub BlockPublisher) (grpc.BidiStreamingClient[streamv1.SubscribeRequest, streamv1.BlockEvent], *subjectAuth, *streamhub.Service) {
+	t.Helper()
+	auth := newSubjectAuth(map[string]string{"tok-pub": testSubject, "tok-ro": testSubject})
+	auth.grant("tok-pub")
+	client, _, hub := newGRPCTestServerWithPublisher(t, &Config{HeartbeatInterval: 20 * time.Millisecond}, auth, pub)
+	sub := subscribeGRPC(bearerCtx(t, tok), t, client, &streamv1.SubscribeRequest{})
+	waitSubscribed(t, hub, 1)
+	return sub, auth, hub
+}
+
+func TestGRPC_PushWithoutGrantIsDenied(t *testing.T) {
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, _, _ := pushRig(t, "tok-ro", pub)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
+
+	require.Equal(t, codes.PermissionDenied, status.Code(recvEnd(t, sub)))
+	require.Zero(t, pub.published())
+	require.Equal(t, total+1, streamPublishTotal(t))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
+}
+
+func TestGRPC_PushWithNilPublisherIsDenied(t *testing.T) {
+	sub, _, _ := pushRig(t, "tok-pub", nil)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
+
+	require.Equal(t, codes.PermissionDenied, status.Code(recvEnd(t, sub)))
+	require.Equal(t, total+1, streamPublishTotal(t))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
+}
+
+// TestGRPC_PushWithRevokedTokenIsUnauthenticated: the token verified at connect no longer verifies
+// when the push arrives.
+func TestGRPC_PushWithRevokedTokenIsUnauthenticated(t *testing.T) {
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, auth, _ := pushRig(t, "tok-pub", pub)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
+
+	auth.revoke("tok-pub")
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
+
+	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
+	require.Zero(t, pub.published())
+	require.Equal(t, total+1, streamPublishTotal(t))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
+}
+
+func TestGRPC_RefreshWithGrantAndBlockInOneMessageIsAccepted(t *testing.T) {
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, _, hub := pushRig(t, "tok-ro", pub)
+	total, accepted := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishAccepted)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-pub", Block: []byte{7}}))
+
+	require.Eventually(t, func() bool { return streamPublishCount(t, telemetry.StreamPublishAccepted) == accepted+1 }, 3*time.Second, 5*time.Millisecond)
+	require.Equal(t, total+1, streamPublishTotal(t))
+	require.Equal(t, 1, pub.published())
+	hub.Emit(sampleEvent())
+	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }), "stream stays open")
+}
+
+func TestGRPC_InvalidTokenWithBlockIsDeniedOnce(t *testing.T) {
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, _, _ := pushRig(t, "tok-pub", pub)
+	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "garbage", Block: []byte{1}}))
+
+	require.Equal(t, codes.Unauthenticated, status.Code(recvEnd(t, sub)))
+	require.Zero(t, pub.published())
+	require.Equal(t, total+1, streamPublishTotal(t))
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
+}
+
+// TestGRPC_TokenDowngradeDeniesPush: CanPublish is read at push time, not
+// cached from the connect-time identity.
+func TestGRPC_TokenDowngradeDeniesPush(t *testing.T) {
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, _, _ := pushRig(t, "tok-pub", pub)
+	denied := streamPublishCount(t, telemetry.StreamPublishDenied)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-ro"}))
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
+
+	require.Equal(t, codes.PermissionDenied, status.Code(recvEnd(t, sub)))
+	require.Zero(t, pub.published())
+	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
+}
+
+// TestGRPC_InvalidPushKeepsStreamOpen: an undecodable block is counted by its
+// outcome and does not end the stream.
+func TestGRPC_InvalidPushKeepsStreamOpen(t *testing.T) {
+	pub := &fakePublisher{outcome: telemetry.StreamPublishInvalid}
+	sub, _, hub := pushRig(t, "tok-pub", pub)
+	total, invalid := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishInvalid)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte("garbage")}))
+
+	require.Eventually(t, func() bool { return streamPublishCount(t, telemetry.StreamPublishInvalid) == invalid+1 }, 3*time.Second, 5*time.Millisecond)
+	require.Equal(t, total+1, streamPublishTotal(t))
+	hub.Emit(sampleEvent())
+	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
+}
+
+// TestGRPC_PublishOnAcceptsLargestBlockWithToken: the limit fits the largest
+// compressed block plus a JWT-sized token in the same message (ADR-0011).
+func TestGRPC_PublishOnAcceptsLargestBlockWithToken(t *testing.T) {
+	long := strings.Repeat("j", 4<<10)
+	auth := newSubjectAuth(map[string]string{"tok-pub": testSubject, long: testSubject})
+	auth.grant("tok-pub")
+	auth.grant(long)
+	pub := &fakePublisher{outcome: telemetry.StreamPublishInvalid}
+	client, _, hub := newGRPCTestServerWithPublisher(t, &Config{HeartbeatInterval: 20 * time.Millisecond}, auth, pub)
+	sub := subscribeGRPC(bearerCtx(t, "tok-pub"), t, client, &streamv1.SubscribeRequest{})
+	waitSubscribed(t, hub, 1)
+	invalid := streamPublishCount(t, telemetry.StreamPublishInvalid)
+
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: long, Block: make([]byte, consensus.MaxCompressedGossipSize())}))
+
+	require.Eventually(t, func() bool { return streamPublishCount(t, telemetry.StreamPublishInvalid) == invalid+1 }, 5*time.Second, 5*time.Millisecond)
+	require.Equal(t, 1, pub.published())
+}
+
+// TestGRPC_PublishOffRejectsMessageOver4MiB: without a publisher the gRPC
+// default limit stays and ends the stream.
+func TestGRPC_PublishOffRejectsMessageOver4MiB(t *testing.T) {
+	sub, _, _ := pushRig(t, "tok-pub", nil)
+
+	_ = sub.Send(&streamv1.SubscribeRequest{Block: make([]byte, 5<<20)})
+
+	require.Equal(t, codes.ResourceExhausted, status.Code(recvEnd(t, sub)))
+}
+
+// TestGRPC_HalfCloseAfterFirstMessageKeepsStreaming: the receive goroutine
+// exits silently on io.EOF while events keep flowing.
+func TestGRPC_HalfCloseAfterFirstMessageKeepsStreaming(t *testing.T) {
+	sub, _, hub := pushRig(t, "tok-pub", &fakePublisher{outcome: telemetry.StreamPublishAccepted})
+	total := streamPublishTotal(t)
+
+	require.NoError(t, sub.CloseSend())
+
+	// A heartbeat after the half-close shows the stream was not canceled.
+	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetHeartbeat() != nil }))
+	hub.Emit(sampleEvent())
+	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
+	require.Equal(t, total, streamPublishTotal(t))
+}
+
+// TestGRPC_RefreshWithBlockVerifiesTokenOnce: a message carrying both a token
+// and a block reuses the refresh result for the publish check instead of
+// verifying the token a second time.
+func TestGRPC_RefreshWithBlockVerifiesTokenOnce(t *testing.T) {
+	// given
+	pub := &fakePublisher{outcome: telemetry.StreamPublishAccepted}
+	sub, auth, _ := pushRig(t, "tok-ro", pub)
+	require.Zero(t, auth.authenticated("tok-pub"))
+
+	// when
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: "tok-pub", Block: []byte{7}}))
+
+	// then
+	require.Eventually(t, func() bool { return pub.published() == 1 }, 3*time.Second, 5*time.Millisecond)
+	require.Equal(t, 1, auth.authenticated("tok-pub"), "the publish check must reuse the refresh verification")
+}
+
+// failingRecvStream is a server stream whose Recv always fails with err.
+type failingRecvStream struct {
+	grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv1.BlockEvent]
+	err error
+}
+
+func (s failingRecvStream) Recv() (*streamv1.SubscribeRequest, error) { return nil, s.err }
+
+// TestRecvLoop_RecvErrorCancelsStreamExceptEOF: a dead stream ends Subscribe
+// with the Recv error, while a half-close (io.EOF) leaves the stream running.
+func TestRecvLoop_RecvErrorCancelsStreamExceptEOF(t *testing.T) {
+	boom := status.Error(codes.Internal, "boom")
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantCause error
+	}{
+		{"non-EOF cancels with cause", boom, boom},
+		{"EOF is silent", io.EOF, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			// when
+			recvLoop(failingRecvStream{err: tc.err}, nil, nil, cancel)
+
+			// then
+			if tc.wantCause == nil {
+				require.NoError(t, ctx.Err(), "half-close must not cancel the stream")
+				return
+			}
+			require.Equal(t, tc.wantCause, context.Cause(ctx))
+		})
 	}
-	require.Equal(t, codes.Unauthenticated, status.Code(err),
-		"the connection must still be holding sub-1's token, so revoking it closes the stream")
 }

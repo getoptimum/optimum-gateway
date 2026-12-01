@@ -35,4 +35,5 @@ func TestHandshakeHelpers(t *testing.T) {
 func TestSourceString(t *testing.T) {
 	require.Equal(t, "libp2p", entities.SourceLibP2P.String())
 	require.Equal(t, "mump2p", entities.SourceMumP2P.String())
+	require.Equal(t, "stream", entities.SourceStream.String())
 }
