@@ -34,23 +34,19 @@ URL_OVERRIDES = {
     "lukechampine.com/blake3": "https://github.com/lukechampine/blake3/blob/v1.4.1/LICENSE",
 }
 
-# Modules whose "/vN" suffix is a real subdirectory (major-subdirectory layout).
-# go-licenses confirms that with a GitHub HEAD of .../vN/go.mod and, on any
-# failure, assumes the major-branch layout and drops "/vN". That probe fails in
-# CI often enough to rewrite a correct license link. These two are the shipped
-# modules that actually keep the license under the v2 directory.
-_MAJOR_SUBDIR_MODULES = (
-    "github.com/aws/aws-sdk-go-v2/internal/endpoints/v2",
-    "github.com/googleapis/gax-go/v2",
-)
+# go-licenses decides whether "/vN" is a real directory by HEADing the GitHub
+# blob page for go.mod. Any failure (timeout, rate limit, non-200) makes it
+# assume the major-branch layout and delete that directory from the license
+# URL. Modules that actually live on a branch, such as golang-lru/v2, already
+# have no "/vN" in the committed URL, so a failed probe does not change them.
+# Modules that live in a subdirectory do. Keep a previously committed path when
+# the only difference is those "/vN" directories disappearing. A real license
+# rename, a different repository, or a first-time URL is left as go-licenses
+# reported it. The version tag from the new URL is kept.
 _REF_PART = re.compile(r"v\d+\.\d+\.\d+(?:[-+][\w.]+)?|[0-9a-f]{7,40}")
-
-
-def _repo_of(module):
-    parts = module.split("/")
-    if len(parts) < 3 or parts[0] != "github.com":
-        return None
-    return "/".join(parts[:3])
+_MAJOR_DIR = re.compile(r"v[2-9]\d*")
+_NOTICE_LINK = re.compile(r"^- \[([^\]]+)\]\(([^)]+)\)\s*$")
+_GITHUB_REPO = re.compile(r"^https://github.com/([^/]+/[^/]+)/blob/")
 
 
 def _split_github_blob(url):
@@ -72,27 +68,53 @@ def _split_github_blob(url):
     return None
 
 
-def restore_major_subdir(pkg, url):
-    """Put a stripped /vN directory back into a GitHub license URL."""
-    for module in _MAJOR_SUBDIR_MODULES:
-        if pkg != module and not pkg.startswith(module + "/"):
-            continue
-        split = _split_github_blob(url)
-        repo = _repo_of(module)
-        if split is None or repo is None or not module.startswith(repo + "/"):
-            return url
-        prefix, file_path = split
-        module_dir = module[len(repo) + 1 :]
-        if file_path == module_dir or file_path.startswith(module_dir + "/"):
-            return url
-        parent, _, base = module_dir.rpartition("/")
-        if not re.fullmatch(r"v[2-9]\d*", base):
-            return url
-        rest = file_path
-        if parent and (rest == parent or rest.startswith(parent + "/")):
-            rest = rest[len(parent) + 1 :] if rest != parent else ""
-        restored = module_dir if not rest else module_dir + "/" + rest
-        return prefix + restored
+def _github_repo(url):
+    match = _GITHUB_REPO.match(url)
+    return match.group(1) if match else None
+
+
+def _dropped_only_major_dirs(old_path, new_path):
+    """True when new_path is old_path with only /vN (N>=2) segments removed."""
+    old_segs = [seg for seg in old_path.split("/") if seg]
+    new_segs = [seg for seg in new_path.split("/") if seg]
+    index = 0
+    removed = False
+    for seg in old_segs:
+        if index < len(new_segs) and new_segs[index] == seg:
+            index += 1
+        elif _MAJOR_DIR.fullmatch(seg):
+            removed = True
+        else:
+            return False
+    return removed and index == len(new_segs)
+
+
+def load_previous_urls(path):
+    """Read package -> license URL links from an existing notices file."""
+    if not path or path == "-" or not os.path.isfile(path):
+        return {}
+    found = {}
+    with open(path) as handle:
+        for line in handle:
+            match = _NOTICE_LINK.match(line.rstrip("\n"))
+            if match:
+                found[match.group(1)] = match.group(2)
+    return found
+
+
+def keep_major_subdir(pkg, url, previous):
+    """Keep a committed /vN license directory when go-licenses drops it."""
+    old = previous.get(pkg)
+    if not old or old == url:
+        return url
+    old_split = _split_github_blob(old)
+    new_split = _split_github_blob(url)
+    if old_split is None or new_split is None or _github_repo(old) != _github_repo(url):
+        return url
+    new_prefix, new_path = new_split
+    old_path = old_split[1]
+    if _dropped_only_major_dirs(old_path, new_path):
+        return new_prefix + old_path
     return url
 
 
@@ -125,6 +147,7 @@ def main():
     args = ap.parse_args()
 
     exceptions = load_exceptions(args.config)
+    previous = load_previous_urls(args.output)
     src = open(args.csv_file) if args.csv_file else sys.stdin
 
     groups = {}  # license -> {pkg: url}
@@ -142,7 +165,7 @@ def main():
             lic = mapped
             if url == "Unknown":
                 url = pkg_go_dev_url(pkg)
-        url = restore_major_subdir(pkg, URL_OVERRIDES.get(pkg, url))
+        url = keep_major_subdir(pkg, URL_OVERRIDES.get(pkg, url), previous)
         if url == "Unknown":
             print(f"error: unresolved Unknown license URL: {pkg}", file=sys.stderr)
             return 1
