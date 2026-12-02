@@ -17,6 +17,7 @@ import argparse
 import csv
 import importlib.util
 import os
+import re
 import sys
 
 FIRST_PARTY_PREFIX = "github.com/getoptimum/"
@@ -32,6 +33,89 @@ URL_OVERRIDES = {
     "gopkg.in/yaml.v3": "https://github.com/go-yaml/yaml/blob/v3.0.1/LICENSE",
     "lukechampine.com/blake3": "https://github.com/lukechampine/blake3/blob/v1.4.1/LICENSE",
 }
+
+# go-licenses decides whether "/vN" is a real directory by HEADing the GitHub
+# blob page for go.mod. Any failure (timeout, rate limit, non-200) makes it
+# assume the major-branch layout and delete that directory from the license
+# URL. Modules that actually live on a branch, such as golang-lru/v2, already
+# have no "/vN" in the committed URL, so a failed probe does not change them.
+# Modules that live in a subdirectory do. Keep a previously committed path when
+# the only difference is those "/vN" directories disappearing. A real license
+# rename, a different repository, or a first-time URL is left as go-licenses
+# reported it. The version tag from the new URL is kept.
+_REF_PART = re.compile(r"v\d+\.\d+\.\d+(?:[-+][\w.]+)?|[0-9a-f]{7,40}")
+_MAJOR_DIR = re.compile(r"v[2-9]\d*")
+_NOTICE_LINK = re.compile(r"^- \[([^\]]+)\]\(([^)]+)\)\s*$")
+_GITHUB_REPO = re.compile(r"^https://github.com/([^/]+/[^/]+)/blob/")
+
+
+def _split_github_blob(url):
+    """Return (url prefix through the ref, path after the ref) for a blob URL.
+
+    The ref may contain slashes (for example internal/endpoints/v2.7.35). It
+    ends at the first vX.Y.Z tag or commit hash.
+    """
+    marker = "/blob/"
+    idx = url.find(marker)
+    if idx < 0 or not url.startswith("https://github.com/"):
+        return None
+    rest = url[idx + len(marker) :]
+    parts = rest.split("/")
+    for i, part in enumerate(parts):
+        if _REF_PART.fullmatch(part) and i + 1 < len(parts):
+            ref = "/".join(parts[: i + 1])
+            return url[: idx + len(marker)] + ref + "/", "/".join(parts[i + 1 :])
+    return None
+
+
+def _github_repo(url):
+    match = _GITHUB_REPO.match(url)
+    return match.group(1) if match else None
+
+
+def _dropped_only_major_dirs(old_path, new_path):
+    """True when new_path is old_path with only /vN (N>=2) segments removed."""
+    old_segs = [seg for seg in old_path.split("/") if seg]
+    new_segs = [seg for seg in new_path.split("/") if seg]
+    index = 0
+    removed = False
+    for seg in old_segs:
+        if index < len(new_segs) and new_segs[index] == seg:
+            index += 1
+        elif _MAJOR_DIR.fullmatch(seg):
+            removed = True
+        else:
+            return False
+    return removed and index == len(new_segs)
+
+
+def load_previous_urls(path):
+    """Read package -> license URL links from an existing notices file."""
+    if not path or path == "-" or not os.path.isfile(path):
+        return {}
+    found = {}
+    with open(path) as handle:
+        for line in handle:
+            match = _NOTICE_LINK.match(line.rstrip("\n"))
+            if match:
+                found[match.group(1)] = match.group(2)
+    return found
+
+
+def keep_major_subdir(pkg, url, previous):
+    """Keep a committed /vN license directory when go-licenses drops it."""
+    old = previous.get(pkg)
+    if not old or old == url:
+        return url
+    old_split = _split_github_blob(old)
+    new_split = _split_github_blob(url)
+    if old_split is None or new_split is None or _github_repo(old) != _github_repo(url):
+        return url
+    new_prefix, new_path = new_split
+    old_path = old_split[1]
+    if _dropped_only_major_dirs(old_path, new_path):
+        return new_prefix + old_path
+    return url
 
 
 def load_exceptions(config_path):
@@ -63,6 +147,7 @@ def main():
     args = ap.parse_args()
 
     exceptions = load_exceptions(args.config)
+    previous = load_previous_urls(args.output)
     src = open(args.csv_file) if args.csv_file else sys.stdin
 
     groups = {}  # license -> {pkg: url}
@@ -80,7 +165,7 @@ def main():
             lic = mapped
             if url == "Unknown":
                 url = pkg_go_dev_url(pkg)
-        url = URL_OVERRIDES.get(pkg, url)
+        url = keep_major_subdir(pkg, URL_OVERRIDES.get(pkg, url), previous)
         if url == "Unknown":
             print(f"error: unresolved Unknown license URL: {pkg}", file=sys.stderr)
             return 1
