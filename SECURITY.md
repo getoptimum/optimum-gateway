@@ -75,6 +75,27 @@ The gateway has three trust anchors, in roughly increasing blast radius:
 Anything else reachable on the gateway's listen sockets is treated as
 hostile by default.
 
+### Findings that require mump2p publish rights
+
+With auth enabled, a peer may originate mump2p traffic only if its
+gateway JWT carries the `p2p:publish` grant (or, for tokens minted
+before scopes, a publishing role). Publish credentials are currently
+issued only to Optimum and contracted partners, who are bound by
+agreement, so we treat publishers as inside the trust boundary and
+triage findings that require publish rights at reduced priority:
+
+- Bounded or transient cost, such as extra CPU, memory that is freed
+  afterward, or amplification bounded by the message size cap, is
+  treated as hardening. We may fix it in a regular release, but we do
+  not issue an advisory.
+- We still issue an advisory when a publisher can cause impact out of
+  proportion to that trust: memory exhaustion, a crash, code execution,
+  or harm that reaches the CL client or validators the gateway serves.
+
+This triage assumes auth is enabled, as production deployments require.
+With auth disabled, any peer that passes the `ClusterID` check can
+publish.
+
 ## Listener inventory
 
 Default ports below are the config defaults; the actual port and (for
@@ -141,6 +162,8 @@ Operator-side mitigations:
   source IP; a JWT that escapes the operator's infrastructure can be
   used to peer with the mump2p mesh from anywhere. Revoke via the
   upstream JWKS rotation rather than waiting for the JWT to expire.
+- **A partner misusing its publish credential.** Publishers are trusted
+  by agreement; see "Findings that require mump2p publish rights" above.
 - **Compromise of the upstream auth service.** A compromised
   `auth.getoptimum.io` can mint JWTs for arbitrary operators. JWKS
   rotation only fences this if the key material itself is rotated.
