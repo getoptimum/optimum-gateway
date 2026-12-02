@@ -17,6 +17,7 @@ import argparse
 import csv
 import importlib.util
 import os
+import re
 import sys
 
 FIRST_PARTY_PREFIX = "github.com/getoptimum/"
@@ -32,6 +33,67 @@ URL_OVERRIDES = {
     "gopkg.in/yaml.v3": "https://github.com/go-yaml/yaml/blob/v3.0.1/LICENSE",
     "lukechampine.com/blake3": "https://github.com/lukechampine/blake3/blob/v1.4.1/LICENSE",
 }
+
+# Modules whose "/vN" suffix is a real subdirectory (major-subdirectory layout).
+# go-licenses confirms that with a GitHub HEAD of .../vN/go.mod and, on any
+# failure, assumes the major-branch layout and drops "/vN". That probe fails in
+# CI often enough to rewrite a correct license link. These two are the shipped
+# modules that actually keep the license under the v2 directory.
+_MAJOR_SUBDIR_MODULES = (
+    "github.com/aws/aws-sdk-go-v2/internal/endpoints/v2",
+    "github.com/googleapis/gax-go/v2",
+)
+_REF_PART = re.compile(r"v\d+\.\d+\.\d+(?:[-+][\w.]+)?|[0-9a-f]{7,40}")
+
+
+def _repo_of(module):
+    parts = module.split("/")
+    if len(parts) < 3 or parts[0] != "github.com":
+        return None
+    return "/".join(parts[:3])
+
+
+def _split_github_blob(url):
+    """Return (url prefix through the ref, path after the ref) for a blob URL.
+
+    The ref may contain slashes (for example internal/endpoints/v2.7.35). It
+    ends at the first vX.Y.Z tag or commit hash.
+    """
+    marker = "/blob/"
+    idx = url.find(marker)
+    if idx < 0 or not url.startswith("https://github.com/"):
+        return None
+    rest = url[idx + len(marker) :]
+    parts = rest.split("/")
+    for i, part in enumerate(parts):
+        if _REF_PART.fullmatch(part) and i + 1 < len(parts):
+            ref = "/".join(parts[: i + 1])
+            return url[: idx + len(marker)] + ref + "/", "/".join(parts[i + 1 :])
+    return None
+
+
+def restore_major_subdir(pkg, url):
+    """Put a stripped /vN directory back into a GitHub license URL."""
+    for module in _MAJOR_SUBDIR_MODULES:
+        if pkg != module and not pkg.startswith(module + "/"):
+            continue
+        split = _split_github_blob(url)
+        repo = _repo_of(module)
+        if split is None or repo is None or not module.startswith(repo + "/"):
+            return url
+        prefix, file_path = split
+        module_dir = module[len(repo) + 1 :]
+        if file_path == module_dir or file_path.startswith(module_dir + "/"):
+            return url
+        parent, _, base = module_dir.rpartition("/")
+        if not re.fullmatch(r"v[2-9]\d*", base):
+            return url
+        rest = file_path
+        if parent and (rest == parent or rest.startswith(parent + "/")):
+            rest = rest[len(parent) + 1 :] if rest != parent else ""
+        restored = module_dir if not rest else module_dir + "/" + rest
+        return prefix + restored
+    return url
 
 
 def load_exceptions(config_path):
@@ -80,7 +142,7 @@ def main():
             lic = mapped
             if url == "Unknown":
                 url = pkg_go_dev_url(pkg)
-        url = URL_OVERRIDES.get(pkg, url)
+        url = restore_major_subdir(pkg, URL_OVERRIDES.get(pkg, url))
         if url == "Unknown":
             print(f"error: unresolved Unknown license URL: {pkg}", file=sys.stderr)
             return 1
