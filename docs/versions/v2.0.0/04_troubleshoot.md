@@ -10,7 +10,7 @@ This guide covers the operational issues you can hit running the Optimum Gateway
 
 * Gateway **Docker image / binary**
 * A credential — either an **API key** (`ogw_live_...`), which binds `gateway_id`, `chain`, operator, and validator scope, or an org **join key** (`ojk_live_...`) the gateway enrolls with, which binds chain, type, and cluster scope. See [Gateway Self-Enrollment](07_gateway_self_enrollment.md)
-* An assigned **`gateway_cluster_id`** (e.g. `optimum_ethereum_hoodi_v0_1` for Hoodi; Mainnet ID provided during onboarding)
+* An assigned **`gateway_cluster_id`** (e.g. `optimum_ethereum_hoodi_v0_2` for Hoodi on v2.0.0; Mainnet ID provided during onboarding)
 
 ### You configure (operational only)
 
@@ -23,9 +23,13 @@ This guide covers the operational issues you can hit running the Optimum Gateway
 | `gateway_cluster_id`                          | Must match onboarding (Hoodi vs Mainnet)                                   |
 | `identity_libp2p_dir` / `identity_mump2p_dir` | **Persist as volumes** — without them, peer ID changes every restart       |
 | `agent_lib_p2p_port`                          | Default `33212`; CL connects here                                          |
-| `agent_mump2p_port`                          | Default `33213`; Optimum network peers connect here (inbound)              |
+| `agent_mump2p_port`                          | Default `33213`; Optimum network peers connect here (inbound). Still the listen port behind a load balancer |
+| `agent_mump2p_announce_ip`                   | Optional (`OPT_AGENT_MUMP2P_ANNOUNCE_IP`); external IP other gateways dial behind a TCP load balancer |
+| `agent_mump2p_announce_port`                 | Optional (`OPT_AGENT_MUMP2P_ANNOUNCE_PORT`); external port published with `agent_mump2p_announce_ip` (default `0` uses `agent_mump2p_port`) |
+| `agent_mump2p_not_dialable`                  | Optional (`OPT_AGENT_MUMP2P_NOT_DIALABLE`); `true` joins outbound-only without announcing a mesh address. Cannot be set with announce IP/port |
 | `telemetry_enable` / `telemetry_port`         | Default port `48123`                                                       |
-| `direct_cl_peers`                             | CL multiaddr the gateway dials; also an allowlist when set. See [Connecting your CL client](08_cl_clients.md) |
+| `direct_cl_peers`                             | CL multiaddr the gateway dials; also an allowlist when set (unless `allow_non_direct_cl_peers: true`). See [Connecting your CL client](08_cl_clients.md) |
+| `allow_non_direct_cl_peers`                   | Optional (`OPT_ALLOW_NON_DIRECT_CL_PEERS`, default `false`): keeps `direct_cl_peers` auto-reconnect while disabling its peer-ID allowlist |
 | `remote_push_enable`                          | Optional; pushes logs/metrics to Optimum for support visibility            |
 | `log_level`                                   | `debug` / `info`                                                           |
 
@@ -67,8 +71,8 @@ A check is `ok`, `fail`, or `skipped`. `skipped` means the check does not apply 
 
 | Failing check        | What it means                          | Fix                                                                                                                                          |
 | -------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cl_peers`           | No CL client connected on `:33212`     | [Connecting your CL client](08_cl_clients.md): reachable multiaddr, open **33212**, and a matching `direct_cl_peers` entry when that list is set |
-| `mump2p_peers`       | Not connected to the Optimum mesh      | Check **33213 inbound** + HTTPS to bootstrap; verify `api_key` + `gateway_cluster_id`; wait 2-5 min after start                              |
+| `cl_peers`           | No CL client connected on `:33212`     | [Connecting your CL client](08_cl_clients.md): reachable multiaddr, open **33212**, and a matching `direct_cl_peers` entry (or `allow_non_direct_cl_peers: true`) when `direct_cl_peers` is set |
+| `mump2p_peers`       | Not connected to the Optimum mesh      | Check **33213 inbound** (or `agent_mump2p_announce_ip`/`port` + plain TCP LB, or outbound TCP egress if `agent_mump2p_not_dialable: true`) + HTTPS to bootstrap; verify credential + `gateway_cluster_id`; wait 2-5 min after start |
 | `subscribed_topics`  | Topic subscription failed (expect ~65) | Usually a chain/cluster mismatch (wrong API key for the network); check logs for subscribe errors                                            |
 | `last_block_age_sec` | No beacon block in ~60s                | CL is connected but **silent** — CL not synced, EL stuck, or CL OOM/restart; fix the CL first                                                |
 | `cl_health`          | No CL gossip traffic in the last 30s   | Same as silent CL — peer count alone can be misleading                                                                                       |
@@ -82,7 +86,7 @@ A check is `ok`, `fail`, or `skipped`. `skipped` means the check does not apply 
 {
   "status": "healthy",
   "gateway_id": "optimum-eu-hoodi-01",
-  "version": "v1.3.4",
+  "version": "v2.0.0",
   "uptime_seconds": 1639,
   "checks": {
     "cl_peers": {"status": "ok", "value": 1},
@@ -150,6 +154,7 @@ Read the `failing[]` list first — it names which checks to fix next.
 
 | Issue                                  | Logs (if applicable)                                                  | Fix                                                                                                                            |
 | -------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Shared memory (`/dev/shm`) missing or too small | `rlnc-server did not create a shared-memory lane` / `open /dev/shm/go_shm_rlnc_semaphore_mump2p-protocol_lane_0: no such file or directory` | On Kubernetes, mount a `Memory` `emptyDir` (`sizeLimit: 1Gi`) at `/dev/shm` (enabled by default in Helm chart `0.5.0+`; see [Shared memory (`/dev/shm`)](05_kubernetes.md#shared-memory)). On Docker, run with `--shm-size=1g` |
 | Container exits immediately            | `unable to load config`                                               | Check config path and YAML validity                                                                                            |
 | Auth fatal at startup                  | `unable to initialize auth_token manager` / `initial JWT mint failed` / `enroll gateway` | Bad/missing/revoked credential, enroll failure, or no outbound HTTPS to `auth.getoptimum.io`. Verify API key or join key in the console; check firewall/DNS |
 | Both credentials set                   | `api_key and join_key are mutually exclusive`                         | Use exactly one: `OPT_API_KEY` or `OPT_JOIN_KEY`                                                                               |
@@ -159,6 +164,9 @@ Read the `failing[]` list first — it names which checks to fix next.
 | Identity dir not writable              | `failed to create identity directory`                                 | `mkdir -p data/libp2p data/mump2p` and mount both volumes                                                                      |
 | `remote_push_enable` without telemetry | `remote_push_enable requires telemetry_enable=true`                   | Set `telemetry_enable: true` or disable remote push                                                                            |
 | Missing cluster ID                     | `OPT_GATEWAY_CLUSTER_ID is required`                                  | Set the assigned `gateway_cluster_id`                                                                                          |
+| Invalid announce IP                    | `OPT_AGENT_MUMP2P_ANNOUNCE_IP must be a global or private unicast IP` | Use a valid unicast IPv4 or IPv6 address (loopback, link-local, multicast, and `0.0.0.0`/`::` are rejected)                    |
+| Announce port without IP               | `OPT_AGENT_MUMP2P_ANNOUNCE_PORT requires OPT_AGENT_MUMP2P_ANNOUNCE_IP` | Set `agent_mump2p_announce_ip` or leave `agent_mump2p_announce_port` at `0`                                                    |
+| Outbound-only with announce override   | `OPT_AGENT_MUMP2P_NOT_DIALABLE cannot be combined with OPT_AGENT_MUMP2P_ANNOUNCE_IP` | Use either `agent_mump2p_not_dialable: true` or `agent_mump2p_announce_ip`/`port`, never both                                  |
 | Gateway ID conflict                    | `gateway with same ID already exists`                                 | One gateway per API key. Preserve identity volumes on redeploy, or wait ~1h for the old bootstrap registration to expire       |
 | API key revoked / suspended            | `api key revoked (403)` / `api key suspended (403)`                   | Generate a new key in the console                                                                                              |
 | Auth refresh stopped                   | `api key terminal failure — refresh loop exiting`                     | Key permanently invalid — fix the key and restart                                                                              |
@@ -172,6 +180,7 @@ The chain comes from the **API key**, not YAML. A Hoodi key on a Mainnet cluster
 | Issue                                               | What you see                                                                                  | Fix                                                                                                                  |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `self_info.chain` is `hoodi` but cluster is mainnet | `chain: hoodi`, `fork_digest: c6ecb76c`, but `gateway_cluster_id: optimum_ethereum_mainnet_*` | Generate a Mainnet key in the console — the network picker calls it **Ethereum** — and set the matching Mainnet `gateway_cluster_id`; restart |
+| Hoodi v2.0.0 gateway still on `optimum_ethereum_hoodi_v0_1` | `mump2p_peers: 0` or mesh handshake failures after upgrading to v2.0.0 | Hoodi v2.0.0 is a hard release: update `gateway_cluster_id` (`OPT_GATEWAY_CLUSTER_ID`) to `optimum_ethereum_hoodi_v0_2` and restart. No new API key or re-enrollment is needed |
 | Wrong fork digest in topics                         | mump2p topics use `/eth2/c6ecb76c/...` on mainnet                                             | Fix key + cluster, then **restart**; confirm `self_info.chain` and `fork_digest`                                     |
 | Gateway not visible on bootstrap / no mesh peers    | `mump2p_peers: 0`                                                                             | Registered on the wrong chain or never registered. Fix the mismatch; confirm outbound HTTPS                          |
 | Attestations never forwarded                        | validator list empty                                                                          | Validators come from the auth mint; wait for sync. If persistent, verify the key's validator assignment with Optimum |
@@ -193,7 +202,7 @@ Flags, versions, and the per-client fixes are in [Connecting your CL client](08_
 | `cl_peers: 0`                            | CL flag uses `self_info.peer_id` and an address the CL can route. Open **33212** to the CL only.                                                             |
 | Disconnected after a **gateway restart** | Lighthouse and Nimbus do not re-dial. Add the CL to `direct_cl_peers`.                                                                                       |
 | Wrong peer ID in CL config               | Identity dirs not persisted, or the beacon `.data.peer_id` / `mump2p.peer_ids` was pasted into the CL flag.                                                 |
-| Lighthouse drops the gateway             | `--boot-nodes` plus `--trusted-peers=<gateway peer_id>`. `--semi-supernode` is custody, not the session.                                                     |
+| Lighthouse drops the gateway             | `--boot-nodes` plus `--trusted-peers=<gateway peer_id>`. A metadata goodbye on a build before v1.3.5 is the old custody advertisement: v1.3.5 and later answer `metadata/3` with custody group count 4. `--semi-supernode` is the beacon node's own column custody. |
 | Teku disconnects the gateway             | Teku **26.4.0+**, and `--p2p-direct-peers` rather than `--p2p-static-peers` alone.                                                                          |
 | Nimbus won't stay connected              | Stable `--netkey-file`, Nimbus in `direct_cl_peers`, both P2P ports open.                                                                                   |
 | Connected but no blocks                  | Execution client still syncing. `cl_peers` can be ok while `last_block_age_sec` fails.                                                                      |
@@ -215,7 +224,7 @@ sudo ufw allow 33212/tcp
 sudo ufw allow 33213/tcp
 ```
 
-**33213** must be reachable from the internet for the mesh. **33212** is for your CL (usually private). **48123** is never needed from outside the host: publish it with `-p 127.0.0.1:48123:48123`. With `--network host`, set `telemetry_addr: 127.0.0.1`.
+**33213** is the mesh listen port: open it from the internet on a direct host, or forward plain TCP to it from a dedicated TCP load balancer with `agent_mump2p_announce_ip` / `agent_mump2p_announce_port` (preserving client source IP), or set `agent_mump2p_not_dialable: true` when no inbound mesh port is available (see [Mesh address](02_configuration.md#mesh-address)). **33212** is for your CL (usually private). **48123** is never needed from outside the host: publish it with `-p 127.0.0.1:48123:48123`. With `--network host`, set `telemetry_addr: 127.0.0.1`.
 
 
 ## Identity / persistence
@@ -284,14 +293,16 @@ Runtime `gateway_id` in `/health` and metrics is the enrolled `client_id` (JWT `
 | Startup logs: `failed to connect to bootstrap node... i/o timeout` | **Ignore** if transient (first few minutes)                  |
 | Persistent `mump2p_peers: 0`                                       | Check credential (`OPT_API_KEY` or `OPT_JOIN_KEY`), `gateway_cluster_id`, outbound network |
 | Handshake errors in logs                                           | Usually peer churn; persistent -> contact Optimum            |
-| Gateway missing from the bootstrap list                            | Usually chain/cluster/key mismatch or no heartbeat (TTL ~1h) |
+| Gateway missing from the bootstrap list                            | Usually chain/cluster/key mismatch or no heartbeat (TTL ~1h); expected when `agent_mump2p_not_dialable: true` (omitted from `expose-nodes` by design) |
+| Inbound mesh peers capped at ~8 behind a load balancer             | Load balancer is rewriting client source IP (mesh allows 8 connections per source IPv4 or IPv6 `/56`). Enable client IP preservation (e.g. AWS NLB preservation on, or K8s `externalTrafficPolicy: Local`) |
+| Behind a load balancer or NAT: no inbound peers or peer-ID dial failures | Set `agent_mump2p_announce_ip` (and `agent_mump2p_announce_port` if different) and forward plain TCP from one external address to one gateway; check startup log `using configured mump2p announce address`. If no inbound path exists, set `agent_mump2p_not_dialable: true` |
 
 
 ## Operational mistakes
 
 | Issue                                       | Fix                                                                                                       |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Wrong Docker image tag                      | Use `getoptimum/gateway:v1.3.4`                                                                           |
+| Wrong Docker image tag                      | Use `getoptimum/gateway:v2.0.0`                                                                           |
 | Config edited but container not restarted   | `docker restart optimum-gateway`                                                                          |
 | Running hoodi + mainnet on the same ports   | The second instance needs different ports + its own config + its own credential                           |
 | Duplicate gateway (same API key, two hosts) | One key -> one gateway; generate a second key                                                             |

@@ -57,9 +57,10 @@ The gateway has three trust anchors, in roughly increasing blast radius:
    gateway hands to libp2p-pubsub as direct peers
    (`WithDirectPeers`/`WithDirectConnectTicks`). When this list is
    non-empty, `onPeerConnected` also disconnects peers whose ID is not
-   in the list (connect-time allowlist, not a `ConnectionGater`). When
-   the list is empty, no peer-ID filtering is applied; operators must
-   firewall the libp2p port to the intended CL client.
+   in the list (connect-time allowlist, not a `ConnectionGater`), unless
+   `allow_non_direct_cl_peers` (`OPT_ALLOW_NON_DIRECT_CL_PEERS`) is true.
+   When filtering is disabled, operators must firewall the libp2p port to
+   the intended CL client.
 2. **The mump2p fleet** the gateway joins via the embedded mump2p node on
    the port configured by `agent_mump2p_port` / `OPT_AGENT_MUMP2P_PORT`
    (default `33213`). When auth is enabled (`OPT_ENABLE_AUTH=true` with
@@ -74,6 +75,27 @@ The gateway has three trust anchors, in roughly increasing blast radius:
 Anything else reachable on the gateway's listen sockets is treated as
 hostile by default.
 
+### Findings that require mump2p publish rights
+
+With auth enabled, a peer may originate mump2p traffic only if its
+gateway JWT carries the `p2p:publish` grant (or, for tokens minted
+before scopes, a publishing role). Publish credentials are currently
+issued only to Optimum and contracted partners, who are bound by
+agreement, so we treat publishers as inside the trust boundary and
+triage findings that require publish rights at reduced priority:
+
+- Bounded or transient cost, such as extra CPU, memory that is freed
+  afterward, or amplification bounded by the message size cap, is
+  treated as hardening. We may fix it in a regular release, but we do
+  not issue an advisory.
+- We still issue an advisory when a publisher can cause impact out of
+  proportion to that trust: memory exhaustion, a crash, code execution,
+  or harm that reaches the CL client or validators the gateway serves.
+
+This triage assumes auth is enabled, as production deployments require.
+With auth disabled, any peer that passes the `ClusterID` check can
+publish.
+
 ## Listener inventory
 
 Default ports below are the config defaults; the actual port and (for
@@ -85,7 +107,7 @@ except the libp2p (`OPT_AGENT_LIB_P2P_PORT`) and Optimum
 
 | Port (default)                   | Service                 | Bind                                                                        | Auth                                                                                                                                                           | Notes                                                                                                                           |
 | -------------------------------- | ----------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 33212 (`OPT_AGENT_LIB_P2P_PORT`) | libp2p host (CL gossip) | all interfaces (`/ip4/0.0.0.0/tcp/...`, `/ip6/::/tcp/...`); Noise transport | libp2p-pubsub direct peering with `OPT_DIRECT_CL_PEERS`; connect-time peer ID allowlist when that list is non-empty (not a `ConnectionGater`) | Firewall to the local CL client when `OPT_DIRECT_CL_PEERS` is empty. |
+| 33212 (`OPT_AGENT_LIB_P2P_PORT`) | libp2p host (CL gossip) | all interfaces (`/ip4/0.0.0.0/tcp/...`, `/ip6/::/tcp/...`); Noise transport | libp2p-pubsub direct peering with `OPT_DIRECT_CL_PEERS`; connect-time peer ID allowlist when that list is non-empty and `OPT_ALLOW_NON_DIRECT_CL_PEERS` is false (not a `ConnectionGater`) | Firewall to the local CL client when `OPT_DIRECT_CL_PEERS` is empty or `OPT_ALLOW_NON_DIRECT_CL_PEERS=true`. |
 | 33213 (`OPT_AGENT_MUMP2P_PORT`)  | Optimum (mump2p)        | all interfaces                                                              | `ClusterID` always enforced in handshake; JWT verified by `authMgr.VerifyToken` (no-op when `OPT_ENABLE_AUTH=false` or `OPT_API_KEY` empty)                    | No mainnet/hoodi refusal if auth is disabled — operators are responsible for setting `OPT_ENABLE_AUTH=true` in production.      |
 | 48123 (`OPT_TELEMETRY_PORT`)     | HTTP telemetry (Fiber)  | `OPT_TELEMETRY_ADDR` (default empty: all IPv4 interfaces)                   | **none**: `/`, `/health`, `/api/v1/self_info` are unauthenticated; `/metrics` is registered only when `OPT_ENABLE_TELEMETRY=true` and is also unauthenticated | Optimum never connects inbound to it. Publish it on loopback only (`-p 127.0.0.1:48123:48123`); under host networking set `OPT_TELEMETRY_ADDR=127.0.0.1`. |
 | 6060 (`OPT_PPROF_ADDR`)          | pprof HTTP              | `OPT_PPROF_ADDR` (default `127.0.0.1:6060`)                                 | none                                                                                                                                                           | Only started when `OPT_ENABLE_PPROF=true`. Remote exposure is controlled by setting `OPT_PPROF_ADDR` to a non-loopback address. |
@@ -140,6 +162,8 @@ Operator-side mitigations:
   source IP; a JWT that escapes the operator's infrastructure can be
   used to peer with the mump2p mesh from anywhere. Revoke via the
   upstream JWKS rotation rather than waiting for the JWT to expire.
+- **A partner misusing its publish credential.** Publishers are trusted
+  by agreement; see "Findings that require mump2p publish rights" above.
 - **Compromise of the upstream auth service.** A compromised
   `auth.getoptimum.io` can mint JWTs for arbitrary operators. JWKS
   rotation only fences this if the key material itself is rotated.

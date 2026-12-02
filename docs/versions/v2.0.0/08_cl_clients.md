@@ -28,12 +28,13 @@ Peering flags are the same on these releases. For Hoodi and mainnet, run:
 
 ## Do you set `direct_cl_peers`
 
-The gateway uses that list for two things, and only when it is non-empty.
+The gateway uses that list for three things, and only when it is non-empty.
 
 * It dials each entry and keeps retrying. That is what brings the session back after a gateway restart.
-* It treats the list as an allowlist. Any other libp2p peer is disconnected as soon as it connects.
+* By default, it treats the list as an allowlist: any other libp2p peer is disconnected as soon as it connects. Set `allow_non_direct_cl_peers: true` (`OPT_ALLOW_NON_DIRECT_CL_PEERS=true`) to keep auto-reconnect while disabling this peer-ID allowlist.
+* A peer on the list keeps the address saved for it after a disconnect, so a later dial by peer ID still has that address. A peer that is not on the list loses that address.
 
-An empty list means the gateway dials nobody and applies no peer-ID filter. The CL has to dial the gateway, and the firewall on `33212` is the only restriction. `33212` stays private to the CL. `33213` is the port the Optimum mesh uses from the internet.
+An empty list means the gateway dials nobody, applies no peer-ID filter, and drops a peer's saved address on disconnect. The CL has to dial the gateway, and the firewall on `33212` is the only restriction. `33212` stays private to the CL. `33213` is the Optimum mesh listen port (see [Mesh address](02_configuration.md#mesh-address) if using a load balancer or outbound-only mode).
 
 The field is a list. A second beacon node is fine, and once any entry is set, every beacon node that should stay connected has to be on the list. One that is missing is disconnected.
 
@@ -90,7 +91,7 @@ The gateway ID and the CL ID do not both have to exist before either process sta
 `libp2p.multiaddrs[0]` is often an address the CL cannot dial: a Docker bridge address in `172.16.0.0/12`, a Podman address in `10.89.0.0/24`, or a Kubernetes pod IP. Put an `/ip4/` address the CL can route into the CL flag. A `/dns4/<name>/...` multiaddr works in that flag when the CL itself resolves the name, and it works in `direct_cl_peers` because the gateway parses it as a libp2p multiaddr. See [Kubernetes](05_kubernetes.md#point-your-cl-client-at-the-gateway).
 :::
 
-Open TCP `33212` only toward the CL. Leave it off the public internet. `33213` is the mesh port.
+Open TCP `33212` only toward the CL. Leave it off the public internet. `33213` is the mesh listen port. Peers on the Optimum mesh dial the address the gateway announces — `33213` on the host by default, or the configured `agent_mump2p_announce_ip` / `agent_mump2p_announce_port` behind a load balancer — and do not dial the gateway when `agent_mump2p_not_dialable: true`. None of those mesh settings change `33212` or any CL flag on this page. See [Mesh address](02_configuration.md#mesh-address).
 
 ## Same host
 
@@ -220,10 +221,12 @@ curl -s http://localhost:9596/eth/v1/node/identity | jq '.data.peer_id, .data.p2
 | Lodestar | `9000` | `9596` |
 
 ::: warning Allowlist
-When `direct_cl_peers` is set, the gateway disconnects any libp2p peer whose ID is missing from that list, including a second beacon node you forgot to add. A wrong peer ID means `cl_peers` stays 0 even though the CL is dialing `33212`. An empty list applies no peer-ID filter. Either way, open `33212` only to the CL.
+When `direct_cl_peers` is set (and `allow_non_direct_cl_peers` is false, the default), the gateway disconnects any libp2p peer whose ID is missing from that list, including a second beacon node you forgot to add. A wrong peer ID means `cl_peers` stays 0 even though the CL is dialing `33212`. Set `allow_non_direct_cl_peers: true` to keep `direct_cl_peers` auto-reconnect while accepting other CL peers, or leave `direct_cl_peers` empty to apply no peer-ID filter. Either way, open `33212` only to the CL.
 :::
 
-The gateway advertises a custody group count of 4 (the Fulu `CUSTODY_REQUIREMENT`) in its libp2p metadata, and advertises no data availability in its status reply (a far-future `earliest_available_slot`), so PeerDAS clients keep it as a peer but do not ask it for data columns it cannot serve. That advertisement is in the binary. There is no custody flag to set on the gateway. See the [Fulu p2p metadata spec](https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/p2p-interface.md#metadata).
+The gateway answers `metadata/3` with custody group count 4, the Fulu `CUSTODY_REQUIREMENT`. Lighthouse disconnects a peer that advertises less. v1.3.4 advertised 8. The `status/2` reply sets `earliest_available_slot` to 2^53−1, past any real slot, so a PeerDAS client that honors the field skips data-column requests. `status/1` has no such field, and that reply stays the peer's own status. Outbound handshakes try `status/2` first. The gateway serves no blocks or column sidecars. Both values are in the binary. There is no custody flag to set. See the [Fulu p2p metadata spec](https://github.com/ethereum/consensus-specs/blob/master/specs/fulu/p2p-interface.md#metadata).
+
+Metadata responses and the ping reply both use sequence number 1. v1.3.4 answered a ping with the requester's sequence number, and its metadata sequence number was 0. A peer compares the ping reply with the metadata it cached, so the two have to match.
 
 ## Verify
 
@@ -248,7 +251,8 @@ A peered CL is `cl_peers.value` of at least 1 and `libp2p.total_peers` of at lea
 | CL flag was copied from `.data.peer_id` or from `mump2p.peer_ids` | Wrong ID | Replace it with `self_info.peer_id`. |
 | Worked, then died after a gateway restart | Lighthouse or Nimbus did not re-dial, or the peer ID changed | Persist the identity volume. Add `direct_cl_peers`. |
 | Worked, then the peer ID in `self_info` changed | Identity directory was not a volume | Mount `identity_libp2p_dir` and update the CL flag. |
-| Lighthouse says goodbye, or drops the gateway | Peer table prune, or a custody metadata mismatch on an old gateway build | `--boot-nodes` plus `--trusted-peers` as above, on gateway v1.3.3 or later. `--semi-supernode` does not fix the session. |
+| Lighthouse says goodbye, or drops the gateway | Peer table prune | `--boot-nodes` plus `--trusted-peers` as above. |
+| Lighthouse goodbye while exchanging metadata | A build before v1.3.5 advertised custody group count 8 | Upgrade to v2.0.0. It answers `metadata/3` with custody group count 4 and sets a far-future `earliest_available_slot` on `status/2`. |
 | Teku `NoSuchElementException` at `MetadataDasPeerCustodyTracker` | Teku older than v26.4.0 | Upgrade. Current stable is 26.9.1. |
 | Teku connects, then the gateway disappears | `--p2p-static-peers` only | Switch to `--p2p-direct-peers`. |
 | Nimbus logs `Adding privileged direct peer` and never connects | Firewall, or the netkey is `random` | Stable `--netkey-file`, both ports open, public or routable IP in `direct_cl_peers`. |

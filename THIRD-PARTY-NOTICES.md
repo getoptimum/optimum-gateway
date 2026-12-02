@@ -12,13 +12,13 @@ distributed with this binary.
 Attribution notices required by these licenses (Apache-2.0 §4 and the upstream
 `NOTICE` files it references) are reproduced in the accompanying `NOTICE` file.
 
-Total distributed third-party packages: 247
+Total distributed third-party packages: 248
 
 ## Summary
 
 | License | Packages |
 | --- | --- |
-| MIT | 108 |
+| MIT | 109 |
 | Apache-2.0 | 79 |
 | BSD-3-Clause | 44 |
 | BSD-2-Clause | 6 |
@@ -105,7 +105,7 @@ Total distributed third-party packages: 247
 - [github.com/multiformats/go-varint](https://github.com/multiformats/go-varint/blob/v0.1.0/LICENSE)
 - [github.com/philhofer/fwd](https://github.com/philhofer/fwd/blob/v1.2.0/LICENSE.md)
 - [github.com/pion/datachannel](https://github.com/pion/datachannel/blob/v1.5.10/LICENSE)
-- [github.com/pion/dtls/v3](https://github.com/pion/dtls/blob/v3.1.4/LICENSE)
+- [github.com/pion/dtls/v3](https://github.com/pion/dtls/blob/v3.1.13/LICENSE)
 - [github.com/pion/ice/v4](https://github.com/pion/ice/blob/v4.0.10/LICENSE)
 - [github.com/pion/interceptor](https://github.com/pion/interceptor/blob/v0.1.40/LICENSE)
 - [github.com/pion/logging](https://github.com/pion/logging/blob/v0.2.4/LICENSE)
@@ -119,6 +119,7 @@ Total distributed third-party packages: 247
 - [github.com/pion/stun/v3](https://github.com/pion/stun/blob/v3.1.1/LICENSE)
 - [github.com/pion/transport/v3](https://github.com/pion/transport/blob/v3.0.7/LICENSE)
 - [github.com/pion/transport/v4](https://github.com/pion/transport/blob/v4.0.1/LICENSE)
+- [github.com/pion/transport/v5](https://github.com/pion/transport/blob/v5.0.0/LICENSE)
 - [github.com/pion/turn/v4](https://github.com/pion/turn/blob/v4.0.2/LICENSE)
 - [github.com/pion/webrtc/v4](https://github.com/pion/webrtc/blob/v4.1.2/LICENSE)
 - [github.com/polydawn/refmt](https://github.com/polydawn/refmt/blob/40501e09de1f/LICENSE)
@@ -154,7 +155,7 @@ Total distributed third-party packages: 247
 - [github.com/aws/aws-sdk-go-v2/credentials](https://github.com/aws/aws-sdk-go-v2/blob/credentials/v1.19.34/credentials/LICENSE.txt)
 - [github.com/aws/aws-sdk-go-v2/feature/ec2/imds](https://github.com/aws/aws-sdk-go-v2/blob/feature/ec2/imds/v1.18.35/feature/ec2/imds/LICENSE.txt)
 - [github.com/aws/aws-sdk-go-v2/internal/configsources](https://github.com/aws/aws-sdk-go-v2/blob/internal/configsources/v1.4.35/internal/configsources/LICENSE.txt)
-- [github.com/aws/aws-sdk-go-v2/internal/endpoints/v2](https://github.com/aws/aws-sdk-go-v2/blob/internal/endpoints/v2.7.35/internal/endpoints/LICENSE.txt)
+- [github.com/aws/aws-sdk-go-v2/internal/endpoints/v2](https://github.com/aws/aws-sdk-go-v2/blob/internal/endpoints/v2.7.35/internal/endpoints/v2/LICENSE.txt)
 - [github.com/aws/aws-sdk-go-v2/internal/v4a](https://github.com/aws/aws-sdk-go-v2/blob/internal/v4a/v1.4.36/internal/v4a/LICENSE.txt)
 - [github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding](https://github.com/aws/aws-sdk-go-v2/blob/service/internal/accept-encoding/v1.13.15/service/internal/accept-encoding/LICENSE.txt)
 - [github.com/aws/aws-sdk-go-v2/service/internal/presigned-url](https://github.com/aws/aws-sdk-go-v2/blob/service/internal/presigned-url/v1.13.35/service/internal/presigned-url/LICENSE.txt)

@@ -1,8 +1,8 @@
 # Optimum Gateway - User Guide
 
-> **Current release:** v1.3.4 is the current release. It adds `telemetry_addr` so gateways on host networking can keep telemetry on loopback ([GHSA-gr6w-cqh2-3c5g](https://github.com/getoptimum/optimum-gateway/security/advisories/GHSA-gr6w-cqh2-3c5g)). v1.3.2 and earlier are affected by [GHSA-rcrq-vcj2-m787](https://github.com/getoptimum/optimum-gateway/security/advisories/GHSA-rcrq-vcj2-m787). CL peering is unchanged; see the release notes for the `48123` action.
+> **Current release:** v2.0.0 is the current release, upgrading the mesh to mump2p v2 for improved stability and reliability. **On Hoodi, this is a hard release**: update both the image and `gateway_cluster_id` to `optimum_ethereum_hoodi_v0_2`. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). v1.3.6 and v1.3.5 stay supported. v1.3.4 is unsupported.
 
-> **Release Notes:** [What's new in v1.3.4](./release_notes.md)
+> **Release Notes:** [What's new in v2.0.0](./release_notes.md)
 
 > **Security audit:** ProbeLab, 2026 - [Full report](https://cdn.probelab.io/media/documents/2026-08-ProbeLab-Security_Audit_Report_Optimum_Gateway.pdf)
 
@@ -15,6 +15,7 @@ The **Optimum Gateway** bridges your **Ethereum Consensus Layer (CL) client** wi
 * **Result**: Faster block and attestation propagation, reduced latency, improved validator rewards.
 * **Consumer block stream** (opt-in): expose decoded beacon blocks to your own consumers over WebSocket or gRPC, with production-grade support for long-running connections. See [Consumer Block Stream](06_block_stream.md).
 * **Gateway self-enrollment** (opt-in): fleet operators can use one org-wide join key (`ojk_`) instead of one API key per host. See [Gateway Self-Enrollment](07_gateway_self_enrollment.md).
+* **Flexible mesh reachability** (opt-in): gateways behind a TCP load balancer can announce that external address (`agent_mump2p_announce_ip` / `agent_mump2p_announce_port`), and gateways with no inbound address can join outbound-only (`agent_mump2p_not_dialable`). See [Mesh address](02_configuration.md#mesh-address).
 * **Beacon-block propagation over mump2p:** partner gateways propagate every slot's beacon block over the mump2p mesh, with no configuration required.
 
 ## Architecture
