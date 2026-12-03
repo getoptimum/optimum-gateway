@@ -4,6 +4,7 @@
 Amended 2026-09-08: gRPC keepalive enforcement and connection-age visibility.  
 Amended 2026-09-08: in-band liveness heartbeat frame.  
 Amended 2026-09-08: bidirectional `Subscribe` for in-band token refresh, and mid-stream re-authentication.  
+Amended 2026-11-30: gRPC write path for internal pushers; re-auth modes removed.  
 **Date:** 2026-08-05  
 
 ## Context
@@ -57,7 +58,8 @@ no replay (see Non-goals).
 
 ### 2. Two transports, one hub
 
-Both read-only — consumers cannot publish into the mesh.
+WebSocket is read-only. gRPC is read-only except for gated internal pushers
+(2026-11-30 amendment).
 
 * **WebSocket** — `GET /api/v1/stream/blocks` on its own listener
   (`OPT_STREAM_ADDR`) and Fiber app, so `/metrics` and `/health` stay off the
@@ -85,7 +87,8 @@ Consumers present a JWT minted by `auth.getoptimum.io` for a new audience
   (`beacon_block`), so a valid stream token grants read of the whole stream. The
   gateway still caps connections per `sub` and globally, but those caps are
   config-driven, not per-token. (If topics beyond `beacon_block` are added later,
-  a scope claim can gate them then.)
+  a scope claim can gate them then.) Since 2026-11-30 `scope` carries
+  `stream:publish` for push; reading needs no scope.
 * The verifier sits behind a `ConsumerAuthenticator` interface so an
   operator-local key mode can replace central auth later without touching the
   transport or hub. Interface now, local impl later.
@@ -136,7 +139,9 @@ consensus data already broadcast on a public p2p network. It is:
    `pkg/service/stream/ws.go`). In plaintext it is sniffable and replayable until
    expiry. The blast radius is bounded — the stream is read-only by design, the
    connection caps still apply, and the key is centrally revocable — so this is a
-   commercial exposure (unpaid access), not a safety one.
+   commercial exposure (unpaid access), not a safety one. Since 2026-11-30 this holds only for tokens without
+   `stream:publish`; a token with that grant is valid on every push-enabled
+   gateway of its chain and is a safety credential.
 2. **Feed integrity**, which cuts differently by mode; see Data model below.
 
 Read/idle timeouts, max frame size, and the connection caps are the other DoS
@@ -147,7 +152,7 @@ mitigations — see Consequences.
 Two modes, both from the existing decode point:
 
 * **metadata**: `slot`, `proposer_index`, `parent_root`, `state_root`,
-  `block_size_bytes`, `topic`, `source` (`libp2p`|`mump2p`), `received_at_ms`,
+  `block_size_bytes`, `topic`, `source` (`libp2p`|`mump2p`|`stream`), `received_at_ms`,
   `gateway_id`, `fork_digest`, `stale`.
 * **raw**: the above plus the verbatim `ssz_snappy` bytes.
 
@@ -244,6 +249,8 @@ instead of inferring silence locally.
 
 ### Bidirectional Subscribe and mid-stream re-auth (amended 2026-09-08)
 
+*Partly superseded 2026-11-30: `stream_reauth_mode` is removed and the gRPC client stream gains a push path (see below).*
+
 **Auth was checked once and never again.** `Authenticate` runs at subscribe
 time only (§3), so a weeks-long stream honors a one-hour token for weeks and a
 revoked key keeps streaming. Connection age bounds the exposure, which is why
@@ -282,6 +289,40 @@ re-authentication. Because there is no replay (Non-goals), every forced
 rotation is a permanent, customer-visible gap in the consumer's data. Paying a
 guaranteed data loss on a fixed schedule to bound token staleness is the wrong
 trade for this feed; in-band refresh bounds it without dropping a frame.
+
+### Block push for internal pushers and enforced re-auth (amended 2026-11-30)
+
+**The "consumer write path" non-goal is lifted.** The gRPC `Subscribe` client
+stream gains a write path: an internal app can push a block into the gateway.
+
+* **Gating.** Push needs `stream_publish_enable` (default `false`). Startup
+  fails unless `stream_enable`, `stream_require_auth`, a loopback IP
+  `stream_grpc_addr`, and `stream_only: false`. Loopback keeps the plaintext
+  push token off the wire but is not a network boundary: a proxy in front of
+  the gRPC listener, `network_mode: host`, or another container in the pod can
+  reach it.
+* **Authorization.** The `scope` claim carries the grant `stream:publish`, and
+  a `chain_id` must match the gateway's chain (missing or unparsable denies). A
+  token in the same message applies as a refresh first. Every push re-verifies
+  the token. A denied push publishes nothing, counts `denied`, and ends the
+  stream (`Unauthenticated` if the token no longer verifies, else
+  `PermissionDenied`).
+* **Accepted risk.** No signature check and no rate limit. A bad push reaches
+  every gateway through mump2p and their CLs as `mump2p`, lowering gossipsub
+  scores fleet-wide, and can take the subscriber dedup key of the real block.
+  Only internal company apps get `stream:publish`.
+
+**Trust note.** Every decodable authorized push reaches local subscribers
+(pusher included) as `source = "stream"` before stale and duplicate checks.
+Other gateways relay it as `mump2p`. Neither label proves a CL or mesh
+observation. A consumer that needs validity checks the proposer signature in
+raw mode.
+
+**Re-auth is always enforced.** `stream_reauth_mode` and its `off` / `observe`
+modes are removed. A config that still sets `stream_reauth_mode` loads; the key
+has no effect. Any failed re-verification or rejected refresh ends the stream
+(gRPC `Unauthenticated`, WebSocket `1008`). Consumers that never refresh are
+cut at the first re-verification after their token expires.
 
 ## Architecture
 
@@ -324,14 +365,15 @@ flowchart LR
 * Authentication is checked once per connection, so revocation lag is bounded
   by connection lifetime rather than token lifetime (amended 2026-09-08).
   `mump2p_stream_oldest_connection_started_seconds` is what makes that bound
-  observable. Mid-stream re-auth shortens it, but only in `enforce`; in
-  `observe`, the default, a connection whose token has stopped verifying keeps
-  streaming and `mump2p_stream_reauth_failures_total` measures how many
-  consumers have not adopted in-band refresh.
+  observable. Mid-stream re-auth shortens it. Since 2026-11-30 it always enforces:
+  a connection whose token stops verifying is closed
+  (`mump2p_stream_reauth_failures_total` counts periodic re-verification
+  closes; rejected refreshes count in `mump2p_stream_auth_failures_total`).
 
 ## Non-goals (v1)
 
 * Replay/backfill or a last-N buffer for late joiners.
 * Topics beyond beacon blocks (attestations/aggregated later; a scope claim can
   gate them when they land).
-* Any consumer write path — read-only, always.
+* Any consumer write path — lifted 2026-11-30 for gated internal pushers on
+  gRPC only. Ordinary consumers and WebSocket stay read-only.

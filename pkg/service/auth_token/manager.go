@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -402,6 +404,26 @@ func (m *Service) VerifyStreamToken(rawJWT string) (*jwks_verifier.Claims, error
 		return nil, fmt.Errorf("auth_token: verify stream JWT: %w", err)
 	}
 	return claims, nil
+}
+
+// GrantStreamPublish is the scope grant that lets a stream client push blocks.
+// Local until optimum-common releases it next to the p2p grants (ADR-0011).
+const GrantStreamPublish = "stream:publish"
+
+// CanPublishStream reports whether verified stream claims may push blocks for
+// appChain: the scope grants include GrantStreamPublish and chain_id parses to
+// appChain. A missing or unparsable chain_id gives false.
+func CanPublishStream(claims *jwks_verifier.Claims, appChain chain.Chain) bool {
+	if claims == nil {
+		return false
+	}
+	// SP-only split, as optimum-common's p2p grants: a wider separator class would
+	// cut `a<NBSP>stream:publish` into a grant.
+	if !slices.Contains(strings.FieldsFunc(claims.Scope, func(r rune) bool { return r == ' ' }), GrantStreamPublish) {
+		return false
+	}
+	ch, err := chain.ChainFromString(claims.ChainID)
+	return err == nil && ch == appChain
 }
 
 // mint hits /auth/token, verifies the response locally, and atomically

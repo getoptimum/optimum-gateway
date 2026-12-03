@@ -76,7 +76,7 @@ func TestMumP2PBeaconBlockAccelerateGate(t *testing.T) {
 			"generated_at_ms": 1,
 		})
 	})
-	topic := "/eth2/deadbeef/beacon_block/ssz_snappy"
+	topic := testBlockTopic
 	clSub := joinCLTopic(t, svc, topic)
 	hub := streamhub.New()
 	svc.streamHub = hub
@@ -121,7 +121,7 @@ func TestMumP2PBeaconBlockPartnerPublishesOffList(t *testing.T) {
 			"generated_at_ms": 1,
 		})
 	})
-	topic := "/eth2/deadbeef/beacon_block/ssz_snappy"
+	topic := testBlockTopic
 	clSub := joinCLTopic(t, svc, topic)
 	t.Cleanup(svc.messagesMap.Close)
 
@@ -145,7 +145,7 @@ func TestMumP2PBeaconBlockPartnerPublishesOffList(t *testing.T) {
 func TestStreamDedupCollapsesReencodedBlock(t *testing.T) {
 	cur := chainstate.CurrentSlot(time.Now())
 	svc, _ := newGateway(t)
-	topic := "/eth2/deadbeef/beacon_block/ssz_snappy"
+	topic := testBlockTopic
 	hub := streamhub.New()
 	svc.streamHub = hub
 	sub := hub.Subscribe(4)

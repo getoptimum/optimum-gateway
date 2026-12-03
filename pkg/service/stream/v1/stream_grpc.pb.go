@@ -28,13 +28,13 @@ const (
 //
 // BlockStreamService streams decoded beacon-block observations to consumers (ADR-0011).
 type BlockStreamServiceClient interface {
-	// Subscribe opens a read-only stream of block observations.
+	// Subscribe opens a stream of block observations; authorized internal pushers may also publish blocks on it.
 	//
-	// The client stream exists only so a consumer can hand over a refreshed
-	// token without reconnecting: the first message selects mode and topics, and
-	// any later message carries just a token. It stays read-only in every other
-	// sense, and a client that sends one message and half-closes, as a
-	// server-streaming stub does, is served exactly as before.
+	// The first message selects mode and topics. A later message carries a
+	// refreshed token without reconnecting, a block to publish, or both. Only
+	// internal pushers holding the publish grant may send blocks. A client that
+	// sends one message and half-closes, as a server-streaming stub does, keeps
+	// receiving events until its token stops verifying.
 	Subscribe(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SubscribeRequest, BlockEvent], error)
 }
 
@@ -65,13 +65,13 @@ type BlockStreamService_SubscribeClient = grpc.BidiStreamingClient[SubscribeRequ
 //
 // BlockStreamService streams decoded beacon-block observations to consumers (ADR-0011).
 type BlockStreamServiceServer interface {
-	// Subscribe opens a read-only stream of block observations.
+	// Subscribe opens a stream of block observations; authorized internal pushers may also publish blocks on it.
 	//
-	// The client stream exists only so a consumer can hand over a refreshed
-	// token without reconnecting: the first message selects mode and topics, and
-	// any later message carries just a token. It stays read-only in every other
-	// sense, and a client that sends one message and half-closes, as a
-	// server-streaming stub does, is served exactly as before.
+	// The first message selects mode and topics. A later message carries a
+	// refreshed token without reconnecting, a block to publish, or both. Only
+	// internal pushers holding the publish grant may send blocks. A client that
+	// sends one message and half-closes, as a server-streaming stub does, keeps
+	// receiving events until its token stops verifying.
 	Subscribe(grpc.BidiStreamingServer[SubscribeRequest, BlockEvent]) error
 	mustEmbedUnimplementedBlockStreamServiceServer()
 }

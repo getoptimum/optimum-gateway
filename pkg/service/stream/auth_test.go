@@ -7,6 +7,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/getoptimum/optimum-common/pkg/chain"
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/service/auth_token"
 	"github.com/getoptimum/optimum-gateway/pkg/service/jwks_verifier"
@@ -16,7 +17,7 @@ import (
 
 func TestJWKSAuthenticator_AcceptsStreamToken(t *testing.T) {
 	m, rig := newAuthManager(t)
-	auth := stream.NewConsumerAuthenticator(m, true)
+	auth := stream.NewConsumerAuthenticator(m, chain.ChainMainnet, true)
 
 	tok := rig.MustSignToken(t, rig.PrivateKey, func(c *jwks_verifier.Claims) {
 		c.Audience = jwt.ClaimStrings{jwks_verifier.AudStream}
@@ -24,13 +25,33 @@ func TestJWKSAuthenticator_AcceptsStreamToken(t *testing.T) {
 		c.ChainID = "mainnet" // stream auth is aud-only; no chain gate (ADR-0011)
 	})
 
-	sub, err := auth.Authenticate(tok)
+	id, err := auth.Authenticate(tok)
 	require.NoError(t, err)
-	require.Equal(t, "as_stream-key-1", sub)
+	require.Equal(t, "as_stream-key-1", id.Subject)
+}
+
+func TestJWKSAuthenticator_CanPublishFollowsAppChain(t *testing.T) {
+	m, rig := newAuthManager(t)
+	auth := stream.NewConsumerAuthenticator(m, chain.ChainMainnet, true)
+	sign := func(chainID string) string {
+		return rig.MustSignToken(t, rig.PrivateKey, func(c *jwks_verifier.Claims) {
+			c.Audience = jwt.ClaimStrings{jwks_verifier.AudStream}
+			c.Scope = auth_token.GrantStreamPublish
+			c.ChainID = chainID
+		})
+	}
+
+	id, err := auth.Authenticate(sign("mainnet"))
+	require.NoError(t, err)
+	require.True(t, id.CanPublish)
+
+	id, err = auth.Authenticate(sign("hoodi")) // other chain: still readable, not publishable
+	require.NoError(t, err)
+	require.False(t, id.CanPublish)
 }
 
 func TestJWKSAuthenticator_RejectsNilAuthManager(t *testing.T) {
-	auth := stream.NewConsumerAuthenticator(nil, true)
+	auth := stream.NewConsumerAuthenticator(nil, chain.ChainMainnet, true)
 
 	_, err := auth.Authenticate("any-token")
 	require.Error(t, err)
@@ -39,7 +60,7 @@ func TestJWKSAuthenticator_RejectsNilAuthManager(t *testing.T) {
 
 func TestJWKSAuthenticator_RejectsWrongAudience(t *testing.T) {
 	m, rig := newAuthManager(t)
-	auth := stream.NewConsumerAuthenticator(m, true)
+	auth := stream.NewConsumerAuthenticator(m, chain.ChainMainnet, true)
 
 	tok := rig.MustSignToken(t, rig.PrivateKey, nil) // aud=p2p
 
@@ -49,7 +70,7 @@ func TestJWKSAuthenticator_RejectsWrongAudience(t *testing.T) {
 
 func TestJWKSAuthenticator_RejectsExpiredToken(t *testing.T) {
 	m, rig := newAuthManager(t)
-	auth := stream.NewConsumerAuthenticator(m, true)
+	auth := stream.NewConsumerAuthenticator(m, chain.ChainMainnet, true)
 
 	tok := rig.MustSignToken(t, rig.PrivateKey, func(c *jwks_verifier.Claims) {
 		c.Audience = jwt.ClaimStrings{jwks_verifier.AudStream}
@@ -61,11 +82,12 @@ func TestJWKSAuthenticator_RejectsExpiredToken(t *testing.T) {
 }
 
 func TestAllowAllAuthenticator_ReturnsDevSubject(t *testing.T) {
-	auth := stream.NewConsumerAuthenticator(nil, false)
+	auth := stream.NewConsumerAuthenticator(nil, chain.ChainMainnet, false)
 
-	sub, err := auth.Authenticate("")
+	id, err := auth.Authenticate("")
 	require.NoError(t, err)
-	require.Equal(t, "dev-local", sub)
+	require.Equal(t, "dev-local", id.Subject)
+	require.False(t, id.CanPublish)
 }
 
 // newAuthManager builds an enabled auth manager; VerifyStreamToken only needs

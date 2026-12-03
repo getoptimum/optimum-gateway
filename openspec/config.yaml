@@ -1,0 +1,58 @@
+schema: spec-driven
+
+context: |
+  Optimum Gateway: a single-process Go relay (Go version in go.mod) that bridges
+  Ethereum consensus-layer (CL) libp2p gossip with the RLNC-based mump2p mesh.
+  CL blocks and attestations go out to mump2p; mump2p blocks and aggregated
+  attestations come back into the local CL. It also serves a consumer block
+  stream (WebSocket and gRPC, ADR-0011), Prometheus metrics, and /health.
+  AGENTS.md is the developer guide and its operating rules are binding;
+  SECURITY.md holds the trust model and listener inventory.
+
+  Layout: cmd/main.go wires services; pkg/service/* holds them (gossipsub-gateway
+  is the relay core, mum_p2p, message_router, aggregator, auth_token, stream,
+  streamhub, bootstrapper, telemetry); pkg/protocol/* holds consensus types, forks,
+  and topics; pkg/config holds AppConfig. Protos live in proto/ (make proto).
+
+  Conventions: config is YAML (config/app_conf.yml) overridden by OPT_* env vars;
+  new keys go into config/sample.app_conf.yml; invalid combinations fail at startup.
+  Auth is JWT; chain_id and sub claims override chain and gateway_id.
+  Topics are fork-digest scoped (/eth2/<fork_digest>/<name>/ssz_snappy); payloads
+  are snappy(SSZ). Metric names start with the telemetry_namespace (default mump2p).
+  Architecture decisions are ADRs in docs/adr (supersede, never rewrite an
+  Accepted one). User docs are versioned in docs/versions/vX.Y.Z; latest is a
+  symlink to the released version and an unreleased version is a full draft copy.
+  Hot-path timing is benchmarked externally (optimum-bench, Dockerfile.bench).
+
+rules:
+  proposal:
+    - Write all artifact content in English.
+    - State non-goals explicitly.
+    - Name any impact on configuration keys and their OPT_* env vars, wire compatibility, metrics, and CL client compatibility.
+    - Resolve questions that would change observable behavior before writing specs; do not encode assumptions.
+  specs:
+    - Write requirements and scenarios in English.
+    - Describe observable behavior only; do not include Go identifiers, package paths, or implementation details. Config keys, env vars, metric names, and wire fields are observable and allowed.
+    - State concrete resulting values, frames, events, or state in every scenario's THEN; never use "works" or "succeeds".
+    - Mark exhaustive lists as exact so additional behavior cannot be inferred.
+  design:
+    - Write all artifact content in English.
+    - Address effects on wire compatibility, bounded memory, latency, auth, chain/fork isolation, and benchmark comparability for hot-path or timing changes when relevant.
+    - Prefer the smallest existing-package change and avoid speculative abstractions or dependencies.
+  tasks:
+    - Write all artifact content in English.
+    - Keep tasks independently verifiable and include focused tests for changed behavior.
+    - Name the exact Makefile target or focused test command that proves each task complete.
+
+operations:
+  apply:
+    guidance:
+      - Preserve unrelated working-tree changes.
+      - Run focused tests for changed packages, with go test -race for concurrency-sensitive changes, then make lint.
+      - Run the full suite as CI does - CI_RUN=true PROMETHEUS_VALIDATION_SCHEME=legacy make test. Without CI_RUN, TestGatewayReal runs for hours.
+      - Report pre-existing test failures instead of fixing them.
+      - If a task contradicts a spec or binding project documentation, stop and report the contradiction instead of resolving it silently.
+  archive:
+    guidance:
+      - Run CI_RUN=true PROMETHEUS_VALIDATION_SCHEME=legacy make test and make lint before archiving.
+      - Confirm that completed changes leave no stale configuration documentation in config/sample.app_conf.yml or docs/versions.
