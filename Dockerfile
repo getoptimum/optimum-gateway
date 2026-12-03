@@ -42,9 +42,11 @@ RUN --mount=type=ssh,required=false \
 
 COPY . .
 
+ARG VERSION=""
+
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    go build -o /gateway/optimum-gateway ./cmd
+    go build -ldflags="-X github.com/getoptimum/optimum-gateway/pkg/config.BuildVersion=${VERSION}" -o /gateway/optimum-gateway ./cmd
 
 RUN make RLNC_SERVER_OUTPUT=/gateway/bin/rlnc-server build-rlnc-server
 

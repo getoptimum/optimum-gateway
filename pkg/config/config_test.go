@@ -742,3 +742,20 @@ func TestTelemetryBindReachesLocalTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestGetVersion_UsesBuildVersionOverride(t *testing.T) {
+	orig := config.BuildVersion
+	t.Cleanup(func() { config.BuildVersion = orig })
+
+	config.BuildVersion = ""
+	require.Equal(t, version.GetVersion(), config.GetVersion())
+
+	config.BuildVersion = "v2.0.0"
+	require.Equal(t, "v2.0.0", config.GetVersion())
+
+	config.BuildVersion = "v2.0.0-rc1+dirty"
+	require.Equal(t, "v2.0.0-rc1", config.GetVersion())
+
+	config.BuildVersion = "   "
+	require.Equal(t, version.GetVersion(), config.GetVersion())
+}

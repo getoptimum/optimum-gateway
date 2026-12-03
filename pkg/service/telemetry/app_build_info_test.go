@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getoptimum/optimum-common/pkg/logger"
+	"github.com/getoptimum/optimum-gateway/pkg/config"
 )
 
 // A call before metrics exist does nothing. The same type keeps the one series,
@@ -28,4 +29,19 @@ func TestSetAppBuildPairedWithReplacesSeries(t *testing.T) {
 	check("partner")
 	SetAppBuildPairedWith("relay")
 	check("relay")
+}
+
+func TestAppBuildInfoUsesBuildVersionOverride(t *testing.T) {
+	orig := config.BuildVersion
+	t.Cleanup(func() { config.BuildVersion = orig })
+	config.BuildVersion = "v2.0.0"
+
+	reg := initTestMetricsRegistry(t)
+	name := testMetricsNamespace + "_" + testMetricsSubsystem + "_app_build_info"
+
+	InitMetricsWithRegistry(logger.NewAppSLogger(logger.Debug), "partner")
+	require.Equal(t, 1.0, metricByLabels(t, reg, name, map[string]string{
+		"version":     "v2.0.0",
+		"paired_with": "partner",
+	}).GetGauge().GetValue())
 }

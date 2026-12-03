@@ -33,6 +33,19 @@ const (
 	DefaultAttestationMaxSlotAge    uint64  = 0
 )
 
+// BuildVersion is injected at build time on tagged releases via -ldflags.
+// Go refuses to stamp v2+ tags onto an unversioned module path, so release builds
+// pass the git tag here while untagged/dev builds fall back to optimum-common.
+var BuildVersion string
+
+// GetVersion returns the normalized build version, preferring BuildVersion when set.
+func GetVersion() string {
+	if v := strings.TrimSpace(BuildVersion); v != "" {
+		return version.DeriveVersion(v)
+	}
+	return version.GetVersion()
+}
+
 // dynamicConfigFetchTimeout is how long startup waits for the first dynamic-config row.
 var dynamicConfigFetchTimeout = 30 * time.Second
 
@@ -174,7 +187,7 @@ func LoadConfig(confFile string) (*AppConfig, error) {
 	if err := commonconfig.Load(&cfg, options...); err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
-	cfg.Version = version.GetVersion()
+	cfg.Version = GetVersion()
 	cfg.CommitHash = version.GetCommitHash()
 	cfg.InitDerived()
 
