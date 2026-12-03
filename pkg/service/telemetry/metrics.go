@@ -198,7 +198,7 @@ func InitMetricsWithRegistry(log logger.AppLogger, pairedWith string) {
 		"paired_with",
 	})
 	appBuildBaseLabels = prometheus.Labels{
-		"version":   version.GetVersion(),
+		"version":   config.GetVersion(),
 		"commit":    version.GetCommitHash(),
 		"go":        runtime.Version(),
 		"public_ip": publicIP,

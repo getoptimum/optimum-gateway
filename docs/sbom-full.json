@@ -8755,18 +8755,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+      "bom-ref": "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
       "type": "library",
       "name": "github.com/pion/dtls/v3",
-      "version": "v3.1.13",
+      "version": "v3.1.14",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a16363b28177c543c38733ae13c538daa97506d57359cf17e00b22cfd04ac189"
+          "content": "1982c431ce082862f6f6559126ec7acd47f45f0c0fc65b19ed15251a4f032ec2"
         }
       ],
-      "purl": "pkg:golang/github.com/pion/dtls/v3@v3.1.13?goarch=amd64&goos=linux&type=module",
+      "purl": "pkg:golang/github.com/pion/dtls/v3@v3.1.14?goarch=amd64&goos=linux&type=module",
       "externalReferences": [
         {
           "url": "https://github.com/pion/dtls",
@@ -14467,7 +14467,7 @@
         "pkg:golang/github.com/pelletier/go-toml/v2@v2.4.3?type=module",
         "pkg:golang/github.com/petermattis/goid@v0.0.0-20260330135022-df67b199bc81?type=module",
         "pkg:golang/github.com/pion/datachannel@v1.5.10?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/ice/v4@v4.0.10?type=module",
         "pkg:golang/github.com/pion/interceptor@v0.1.40?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
@@ -15714,7 +15714,7 @@
         "pkg:golang/github.com/opentracing/opentracing-go@v1.2.0?type=module",
         "pkg:golang/github.com/pbnjay/memory@v0.0.0-20210728143218-7b4eea64cf58?type=module",
         "pkg:golang/github.com/pion/datachannel@v1.5.10?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/ice/v4@v4.0.10?type=module",
         "pkg:golang/github.com/pion/interceptor@v0.1.40?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
@@ -16142,7 +16142,7 @@
         "pkg:golang/github.com/munnerz/goautoneg@v0.0.0-20191010083416-a7dc8b61c822?type=module",
         "pkg:golang/github.com/pbnjay/memory@v0.0.0-20210728143218-7b4eea64cf58?type=module",
         "pkg:golang/github.com/pion/datachannel@v1.5.10?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/ice/v4@v4.0.10?type=module",
         "pkg:golang/github.com/pion/interceptor@v0.1.40?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
@@ -16259,7 +16259,7 @@
         "pkg:golang/github.com/munnerz/goautoneg@v0.0.0-20191010083416-a7dc8b61c822?type=module",
         "pkg:golang/github.com/pbnjay/memory@v0.0.0-20210728143218-7b4eea64cf58?type=module",
         "pkg:golang/github.com/pion/datachannel@v1.5.10?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/ice/v4@v4.0.10?type=module",
         "pkg:golang/github.com/pion/interceptor@v0.1.40?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
@@ -16428,7 +16428,7 @@
         "pkg:golang/github.com/munnerz/goautoneg@v0.0.0-20191010083416-a7dc8b61c822?type=module",
         "pkg:golang/github.com/pbnjay/memory@v0.0.0-20210728143218-7b4eea64cf58?type=module",
         "pkg:golang/github.com/pion/datachannel@v1.5.10?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/ice/v4@v4.0.10?type=module",
         "pkg:golang/github.com/pion/interceptor@v0.1.40?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
@@ -17039,7 +17039,7 @@
       ]
     },
     {
-      "ref": "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+      "ref": "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
       "dependsOn": [
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
         "pkg:golang/github.com/pion/transport/v5@v5.0.0?type=module",
@@ -17055,7 +17055,7 @@
       "dependsOn": [
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
         "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
         "pkg:golang/github.com/pion/mdns/v2@v2.0.7?type=module",
         "pkg:golang/github.com/pion/randutil@v0.1.0?type=module",
@@ -17158,7 +17158,7 @@
       "ref": "pkg:golang/github.com/pion/stun/v3@v3.1.1?type=module",
       "dependsOn": [
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
         "pkg:golang/github.com/pion/transport/v4@v4.0.1?type=module",
         "pkg:golang/github.com/stretchr/testify@v1.12.1?type=module",
@@ -17209,7 +17209,7 @@
       "ref": "pkg:golang/github.com/pion/turn/v4@v4.0.2?type=module",
       "dependsOn": [
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",
         "pkg:golang/github.com/pion/randutil@v0.1.0?type=module",
         "pkg:golang/github.com/pion/stun/v3@v3.1.1?type=module",
@@ -17227,7 +17227,7 @@
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
         "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
         "pkg:golang/github.com/pion/datachannel@v1.5.10?type=module",
-        "pkg:golang/github.com/pion/dtls/v3@v3.1.13?type=module",
+        "pkg:golang/github.com/pion/dtls/v3@v3.1.14?type=module",
         "pkg:golang/github.com/pion/ice/v4@v4.0.10?type=module",
         "pkg:golang/github.com/pion/interceptor@v0.1.40?type=module",
         "pkg:golang/github.com/pion/logging@v0.2.4?type=module",

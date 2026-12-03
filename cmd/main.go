@@ -41,7 +41,7 @@ func main() {
 	appLogger := logger.NewAppSLogger(logger.LogMode(appConf.LogLevel),
 		logger.WithGatewayID(appConf.GatewayID),
 		logger.WithClusterID(appConf.GatewayClusterID),
-	)
+	).With(logger.WithString("version", appConf.Version))
 
 	// Create rotating file writer for debug logs
 	rotatingFile, err := commonio.NewRotatingFileWriter("/gateway/logs/gateway-debug.log", commonio.DefaultMaxFileSize)
@@ -102,7 +102,7 @@ func main() {
 		logger.LogMode(appConf.LogLevel),
 		logger.WithGatewayID(appConf.GatewayID),
 		logger.WithClusterID(appConf.GatewayClusterID),
-	)
+	).With(logger.WithString("version", appConf.Version))
 	// Install this before Start and InitRuntime. Both launch goroutines that
 	// log through the auth manager, and the field is a plain assignment.
 	authMgr.SetLogger(l)
