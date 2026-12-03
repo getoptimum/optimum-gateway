@@ -162,7 +162,7 @@ In addition to the gateway's global labels, these mump2p v2 protocol metrics car
 
 ## RLNC Shared Memory (`mump2p_shm_*`)
 
-v2.0.0 delegates RLNC coding to the in-image `rlnc-server` over POSIX shared memory (`/dev/shm`, 20 lanes). Lane saturation or `/dev/shm` contention surfaces in these series first:
+v2.0.1 delegates RLNC coding to the in-image `rlnc-server` over POSIX shared memory (`/dev/shm`, 20 lanes). Lane saturation or `/dev/shm` contention surfaces in these series first:
 
 | Metric                             | Type      | Labels             | Description                                                                                            |
 | ---------------------------------- | --------- | ------------------ | ------------------------------------------------------------------------------------------------------ |

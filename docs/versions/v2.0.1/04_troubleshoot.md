@@ -10,7 +10,7 @@ This guide covers the operational issues you can hit running the Optimum Gateway
 
 * Gateway **Docker image / binary**
 * A credential — either an **API key** (`ogw_live_...`), which binds `gateway_id`, `chain`, operator, and validator scope, or an org **join key** (`ojk_live_...`) the gateway enrolls with, which binds chain, type, and cluster scope. See [Gateway Self-Enrollment](07_gateway_self_enrollment.md)
-* An assigned **`gateway_cluster_id`** (e.g. `optimum_ethereum_hoodi_v0_2` for Hoodi on v2.0.0; Mainnet ID provided during onboarding)
+* An assigned **`gateway_cluster_id`** (e.g. `optimum_ethereum_hoodi_v0_2` for Hoodi on v2.0.1; Mainnet ID provided during onboarding)
 
 ### You configure (operational only)
 
@@ -86,7 +86,7 @@ A check is `ok`, `fail`, or `skipped`. `skipped` means the check does not apply 
 {
   "status": "healthy",
   "gateway_id": "optimum-eu-hoodi-01",
-  "version": "v2.0.0",
+  "version": "v2.0.1",
   "uptime_seconds": 1639,
   "checks": {
     "cl_peers": {"status": "ok", "value": 1},
@@ -180,7 +180,7 @@ The chain comes from the **API key**, not YAML. A Hoodi key on a Mainnet cluster
 | Issue                                               | What you see                                                                                  | Fix                                                                                                                  |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `self_info.chain` is `hoodi` but cluster is mainnet | `chain: hoodi`, `fork_digest: c6ecb76c`, but `gateway_cluster_id: optimum_ethereum_mainnet_*` | Generate a Mainnet key in the console — the network picker calls it **Ethereum** — and set the matching Mainnet `gateway_cluster_id`; restart |
-| Hoodi v2.0.0 gateway still on `optimum_ethereum_hoodi_v0_1` | `mump2p_peers: 0` or mesh handshake failures after upgrading to v2.0.0 | Hoodi v2.0.0 is a hard release: update `gateway_cluster_id` (`OPT_GATEWAY_CLUSTER_ID`) to `optimum_ethereum_hoodi_v0_2` and restart. No new API key or re-enrollment is needed |
+| Hoodi v2.0.1 gateway still on `optimum_ethereum_hoodi_v0_1` | `mump2p_peers: 0` or mesh handshake failures after upgrading to v2.0.1 | Hoodi v2.0.1 is a hard release: update `gateway_cluster_id` (`OPT_GATEWAY_CLUSTER_ID`) to `optimum_ethereum_hoodi_v0_2` and restart. No new API key or re-enrollment is needed |
 | Wrong fork digest in topics                         | mump2p topics use `/eth2/c6ecb76c/...` on mainnet                                             | Fix key + cluster, then **restart**; confirm `self_info.chain` and `fork_digest`                                     |
 | Gateway not visible on bootstrap / no mesh peers    | `mump2p_peers: 0`                                                                             | Registered on the wrong chain or never registered. Fix the mismatch; confirm outbound HTTPS                          |
 | Attestations never forwarded                        | validator list empty                                                                          | Validators come from the auth mint; wait for sync. If persistent, verify the key's validator assignment with Optimum |
@@ -302,7 +302,7 @@ Runtime `gateway_id` in `/health` and metrics is the enrolled `client_id` (JWT `
 
 | Issue                                       | Fix                                                                                                       |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Wrong Docker image tag                      | Use `getoptimum/gateway:v2.0.0`                                                                           |
+| Wrong Docker image tag                      | Use `getoptimum/gateway:v2.0.1`                                                                           |
 | Config edited but container not restarted   | `docker restart optimum-gateway`                                                                          |
 | Running hoodi + mainnet on the same ports   | The second instance needs different ports + its own config + its own credential                           |
 | Duplicate gateway (same API key, two hosts) | One key -> one gateway; generate a second key                                                             |

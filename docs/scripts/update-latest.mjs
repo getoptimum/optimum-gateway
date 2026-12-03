@@ -19,8 +19,15 @@ const latest = versions.at(-1)
 const latestPath = path.join(versionsDir, 'latest')
 
 try {
-  if (fs.existsSync(latestPath)) {
-    fs.rmSync(latestPath, { recursive: true, force: true })
+  // A dangling symlink (latest -> v2.0.0 after that directory was renamed)
+  // makes existsSync return false, and rmSync({force:true}) leaves the link
+  // in place. Unlink the entry itself, then point it at the newest version.
+  try {
+    const st = fs.lstatSync(latestPath)
+    if (st.isSymbolicLink()) fs.unlinkSync(latestPath)
+    else fs.rmSync(latestPath, { recursive: true, force: true })
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
   }
   fs.symlinkSync(latest, latestPath, 'dir')
   console.log(`latest → ${latest}`)

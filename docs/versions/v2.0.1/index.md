@@ -1,8 +1,8 @@
 # Optimum Gateway - User Guide
 
-> **Current release:** v2.0.0 is the current release, upgrading the mesh to mump2p v2 for improved stability and reliability. **On Hoodi, this is a hard release**: update both the image and `gateway_cluster_id` to `optimum_ethereum_hoodi_v0_2`. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). v1.3.6 and v1.3.5 stay supported. v1.3.4 is unsupported.
+> **Current release:** v2.0.1 is the current release, upgrading the mesh to mump2p v2 for improved stability and reliability. **On Hoodi, this is a hard release**: update both the image and `gateway_cluster_id` to `optimum_ethereum_hoodi_v0_2`. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). v1.3.6 and v1.3.5 stay supported. v1.3.4 is unsupported.
 
-> **Release Notes:** [What's new in v2.0.0](./release_notes.md)
+> **Release Notes:** [What's new in v2.0.1](./release_notes.md)
 
 > **Security audit:** ProbeLab, 2026 - [Full report](https://cdn.probelab.io/media/documents/2026-08-ProbeLab-Security_Audit_Report_Optimum_Gateway.pdf)
 

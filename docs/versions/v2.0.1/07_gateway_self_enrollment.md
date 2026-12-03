@@ -90,7 +90,7 @@ All other keys (`agent_*_port`, `agent_mump2p_announce_*`, `agent_mump2p_not_dia
 Persisting the keypair before the POST is what makes an interrupted first boot safe: if the response is lost, the next boot retries with the same key rather than stranding a credential upstream that nothing on the host can use.
 
 ```sh
-docker pull getoptimum/gateway:v2.0.0
+docker pull getoptimum/gateway:v2.0.1
 
 docker run -d --name optimum-gateway \
   --shm-size=1g \
@@ -102,7 +102,7 @@ docker run -d --name optimum-gateway \
   -v $(pwd)/config:/app/config \
   -v $(pwd)/data/libp2p:/data/libp2p \
   -v $(pwd)/data/mump2p:/data/mump2p \
-  getoptimum/gateway:v2.0.0 \
+  getoptimum/gateway:v2.0.1 \
   -config=/app/config/app_conf.yml
 ```
 

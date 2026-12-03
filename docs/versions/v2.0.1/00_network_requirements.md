@@ -35,10 +35,10 @@ Publish **33212** (CL clients) and **33213** (Optimum mump2p mesh) to the networ
 docker run --shm-size=1g -p 33212:33212 -p 33213:33213 -p 127.0.0.1:48123:48123 \
   --name optimum-gateway \
   -e OPT_API_KEY=ogw_live_xxx \
-  getoptimum/gateway:v2.0.0
+  getoptimum/gateway:v2.0.1
 ```
 
-Passing `--shm-size=1g` gives the v2.0.0 shared-memory lanes headroom beyond Docker's 64 MB default `/dev/shm`. On Kubernetes, mount a `Memory` `emptyDir` at `/dev/shm` (enabled by default in Helm chart `0.5.0+`; see [Shared memory (`/dev/shm`)](05_kubernetes.md#shared-memory)).
+Passing `--shm-size=1g` gives the v2.0.1 shared-memory lanes headroom beyond Docker's 64 MB default `/dev/shm`. On Kubernetes, mount a `Memory` `emptyDir` at `/dev/shm` (enabled by default in Helm chart `0.5.0+`; see [Shared memory (`/dev/shm`)](05_kubernetes.md#shared-memory)).
 
 Behind a TCP load balancer, also pass `-e OPT_AGENT_MUMP2P_ANNOUNCE_IP=<lb-ip>` (and `-e OPT_AGENT_MUMP2P_ANNOUNCE_PORT=<lb-port>` when the external port is not `33213`). For outbound-only mode, pass `-e OPT_AGENT_MUMP2P_NOT_DIALABLE=true` and you can omit `-p 33213:33213`.
 
