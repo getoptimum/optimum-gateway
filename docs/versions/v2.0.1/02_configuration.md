@@ -48,7 +48,7 @@ Both tokens are ES256-signed and valid for 6 hours; the gateway refreshes them w
 
 ## Networks (Hoodi / Mainnet)
 
-The network is selected by your **credential**, not by config. A Hoodi API key or join key runs Hoodi; a Mainnet one runs Mainnet. Set the matching `gateway_cluster_id` you were assigned during onboarding (Hoodi partners on v2.0.0 use `optimum_ethereum_hoodi_v0_2` — a hard cutover from `optimum_ethereum_hoodi_v0_1` on v1.x; Mainnet cluster ID `optimum_ethereum_mainnet_v0_1` is unchanged). To move a gateway to Mainnet, obtain a Mainnet credential from Optimum and set the assigned Mainnet `gateway_cluster_id`, then restart.
+The network is selected by your **credential**, not by config. A Hoodi API key or join key runs Hoodi; a Mainnet one runs Mainnet. Set the matching `gateway_cluster_id` you were assigned during onboarding (Hoodi partners on v2.0.1 use `optimum_ethereum_hoodi_v0_2` — a hard cutover from `optimum_ethereum_hoodi_v0_1` on v1.x; Mainnet cluster ID `optimum_ethereum_mainnet_v0_1` is unchanged). To move a gateway to Mainnet, obtain a Mainnet credential from Optimum and set the assigned Mainnet `gateway_cluster_id`, then restart.
 
 Confirm the active network after start:
 
@@ -134,7 +134,7 @@ This is fully automatic — no extra config. Until the first successful validato
 
 ## Remote Push
 
-Remote push streams your gateway's logs to Optimum's Loki and metrics to Optimum's Mimir, giving the Optimum team visibility to help support you. Both `telemetry_enable` and `remote_push_enable` must be `true`. v2.0.0 uses standard **Prometheus remote write** for metrics push, the same setup as v1.x.
+Remote push streams your gateway's logs to Optimum's Loki and metrics to Optimum's Mimir, giving the Optimum team visibility to help support you. Both `telemetry_enable` and `remote_push_enable` must be `true`. v2.0.1 uses standard **Prometheus remote write** for metrics push, the same setup as v1.x.
 
 ```yaml
 telemetry_enable: true

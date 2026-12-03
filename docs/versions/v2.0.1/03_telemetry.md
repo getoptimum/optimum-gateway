@@ -20,7 +20,7 @@
 {
   "status": "healthy",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
-  "version": "v2.0.0",
+  "version": "v2.0.1",
   "commit_hash": "a0b2bc1",
   "uptime_seconds": 1639,
   "checks": {
@@ -75,7 +75,7 @@ Leave `stream_only` gateways out of the `cl_peers` alert. The gauge stays 0 ther
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
   "paired_with": "partner",
   "remote_url": "bootstrap.getoptimum.io",
-  "version": "v2.0.0",
+  "version": "v2.0.1",
   "skip_messages_from_self": true,
   "peer_id": "12D3KooWNKZuPvVw5Sfnbq3nvyukxmhBBPZUXHeqzwcehmmwnKcR",
   "libp2p": {
@@ -124,7 +124,7 @@ Use a multiaddr from `libp2p.multiaddrs` that is reachable from your CL host and
 
 **Endpoint:** `GET /metrics`
 
-Metrics are labeled with `gateway_id` and `gateway_cluster_id`. Alongside `mump2p_gateway_*`, v2.0.0 exposes mump2p v2 protocol (`mump2p_rlnc_*`, `mump2p_config_info`, `mump2p_node_up_info`) and shared-memory (`mump2p_shm_*`) series. See [Metrics Reference](metrics.md) for the full list. Consumer block-stream series (`mump2p_stream_*`) appear when `stream_enable` is true.
+Metrics are labeled with `gateway_id` and `gateway_cluster_id`. Alongside `mump2p_gateway_*`, v2.0.1 exposes mump2p v2 protocol (`mump2p_rlnc_*`, `mump2p_config_info`, `mump2p_node_up_info`) and shared-memory (`mump2p_shm_*`) series. See [Metrics Reference](metrics.md) for the full list. Consumer block-stream series (`mump2p_stream_*`) appear when `stream_enable` is true.
 
 **CL connected:** When a CL client connects, `mump2p_gateway_cl_peers` goes from 0 to >=1. Messages flow on both block and attestation topics.
 
@@ -308,7 +308,7 @@ providers:
 Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
 
 <details>
-<summary><strong>Click to expand: Partner Dashboard JSON (v2.0.0)</strong></summary>
+<summary><strong>Click to expand: Partner Dashboard JSON (v2.0.1)</strong></summary>
 
 ```json
 {
@@ -328,7 +328,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
       }
     ]
   },
-  "description": "Partner-facing dashboard for Optimum Gateway v2.0.0. All metrics sourced from the gateway /metrics endpoint. Select your Prometheus datasource and Network (Hoodi or Mainnet), then your gateway (by gateway_label).",
+  "description": "Partner-facing dashboard for Optimum Gateway v2.0.1. All metrics sourced from the gateway /metrics endpoint. Select your Prometheus datasource and Network (Hoodi or Mainnet), then your gateway (by gateway_label).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -1791,7 +1791,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
   "tags": [
     "optimum",
     "partner",
-    "v2.0.0"
+    "v2.0.1"
   ],
   "templating": {
     "list": [
@@ -1872,7 +1872,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Optimum Gateway - Partner Dashboard (v2.0.0)",
+  "title": "Optimum Gateway - Partner Dashboard (v2.0.1)",
   "uid": "partner-gateway-v1"
 }
 ```

@@ -60,7 +60,7 @@ The gateway exchanges this key on startup at `auth.getoptimum.io/api/v1/auth/tok
 ## Installation
 
 ```sh
-docker pull getoptimum/gateway:v2.0.0
+docker pull getoptimum/gateway:v2.0.1
 ```
 
 ## Configuration
@@ -79,7 +79,7 @@ identity_libp2p_dir: /tmp/libp2p
 identity_mump2p_dir: /tmp/mump2p
 ```
 
-> **Hoodi cluster ID in v2.0.0:** Hoodi uses `optimum_ethereum_hoodi_v0_2` (a hard cutover from `optimum_ethereum_hoodi_v0_1` on v1.x). Mainnet cluster ID (`optimum_ethereum_mainnet_v0_1`) is unchanged.
+> **Hoodi cluster ID in v2.0.1:** Hoodi uses `optimum_ethereum_hoodi_v0_2` (a hard cutover from `optimum_ethereum_hoodi_v0_1` on v1.x). Mainnet cluster ID (`optimum_ethereum_mainnet_v0_1`) is unchanged.
 
 > **Set your API key via the environment, not YAML.** Pass it as `OPT_API_KEY` so it never lives in a config file or image layer. Your `gateway_id`, `chain`, and validator scope are all derived from this key — do not set them in YAML.
 
@@ -103,11 +103,11 @@ docker run --name optimum-gateway --rm \
   -v $(pwd)/config:/app/config \
   -v $(pwd)/data/libp2p:/tmp/libp2p \
   -v $(pwd)/data/mump2p:/tmp/mump2p \
-  getoptimum/gateway:v2.0.0 \
+  getoptimum/gateway:v2.0.1 \
   -config=/app/config/app_conf.yml
 ```
 
-> Persist the identity volumes (`/tmp/libp2p`, `/tmp/mump2p`) across restarts — otherwise the gateway's peer ID changes on every run and your CL client config breaks. `--shm-size=1g` gives the v2.0.0 shared-memory lanes headroom beyond Docker's 64 MB default `/dev/shm`.
+> Persist the identity volumes (`/tmp/libp2p`, `/tmp/mump2p`) across restarts — otherwise the gateway's peer ID changes on every run and your CL client config breaks. `--shm-size=1g` gives the v2.0.1 shared-memory lanes headroom beyond Docker's 64 MB default `/dev/shm`.
 
 ## Verify
 
@@ -121,7 +121,7 @@ curl http://localhost:48123/health
 {
   "status": "healthy",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
-  "version": "v2.0.0",
+  "version": "v2.0.1",
   "commit_hash": "a0b2bc1",
   "uptime_seconds": 1639,
   "checks": {

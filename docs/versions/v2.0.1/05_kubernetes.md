@@ -22,8 +22,8 @@ any file you commit.
 The join key is one org-wide enrollment key for your whole fleet. You generate
 it yourself in the Partner Console, with a cluster scope that includes your
 cluster ID: see [Mint a join key](./07_gateway_self_enrollment.md#mint-a-join-key).
-With chart 0.5.0 or later, run gateway v2.0.0 (see [Requirements](#requirements)).
-**On Hoodi, v2.0.0 is a hard release**: set `gateway.clusterId` to
+With chart 0.5.0 or later, run gateway v2.0.1 (see [Requirements](#requirements)).
+**On Hoodi, v2.0.1 is a hard release**: set `gateway.clusterId` to
 `optimum_ethereum_hoodi_v0_2` (Mainnet stays `optimum_ethereum_mainnet_v0_1`).
 v1.3.4 and earlier are unsupported.
 Have a per-gateway API key (`ogw_live_…`) instead? See [Legacy API key](#legacy-api-key).
@@ -32,11 +32,11 @@ Ask Optimum for a **digest**, not a tag: a tag can be repointed, a digest cannot
 ## Requirements
 
 * **Kubernetes 1.25+**, **Helm 3.8+**
-* Chart **0.5.0+** with gateway **v2.0.0**. Chart 0.5.0+ mounts the `/dev/shm`
-  `Memory` `emptyDir` required by v2.0.0 (`rlncServer.enabled: true`,
+* Chart **0.5.0+** with gateway **v2.0.1**. Chart 0.5.0+ mounts the `/dev/shm`
+  `Memory` `emptyDir` required by v2.0.1 (`rlncServer.enabled: true`,
   `rlncServer.shmSizeLimit: 1Gi`) and binds telemetry (`48123`) to node loopback.
   v1.3.4 and earlier are unsupported.
-* **Shared memory (`/dev/shm`):** v2.0.0 requires a `Memory` `emptyDir` volume
+* **Shared memory (`/dev/shm`):** v2.0.1 requires a `Memory` `emptyDir` volume
   mounted at `/dev/shm` (recommended `sizeLimit: 1Gi`). See
   [Shared memory (`/dev/shm`)](#shared-memory) below if you are on an
   older chart or custom Kubernetes manifests.
@@ -57,7 +57,7 @@ Resource use: requests `150m` CPU / `2Gi` memory, limit `4Gi` memory.
 
 ## Shared memory
 
-Gateway v2.0.0 runs an in-image helper (`rlnc-server`) that exchanges RLNC
+Gateway v2.0.1 runs an in-image helper (`rlnc-server`) that exchanges RLNC
 coding buffers with the gateway over POSIX shared memory (`/dev/shm`, 20 lanes).
 Without a memory-backed volume mounted at `/dev/shm`, the container crash-loops
 at startup with:
@@ -258,7 +258,7 @@ For the full meaning of each `/health` and `self_info` field, see
 ## Upgrade, rollback, uninstall
 
 When Optimum sends a new image digest, put it in `image.digest` in your values
-file (gateway v2.0.0 with chart 0.5.0 or later; on **Hoodi**, also update
+file (gateway v2.0.1 with chart 0.5.0 or later; on **Hoodi**, also update
 `gateway.clusterId` to `optimum_ethereum_hoodi_v0_2` and ensure
 `rlncServer.enabled: true`), then:
 
@@ -297,7 +297,7 @@ gateway generates its own keypair, enrolls it with Optimum, and writes
 mump2p identity volume. Later boots reuse it without spending another join-key
 use. Keep the join-key Secret for the gateway's lifetime: the gateway only uses
 its enrollment while `OPT_JOIN_KEY` is set, and the pod does not start without
-the Secret. Needs chart 0.5.0 or later, and gateway v2.0.0 as in
+the Secret. Needs chart 0.5.0 or later, and gateway v2.0.1 as in
 [Requirements](#requirements). See
 [Gateway Self-Enrollment](07_gateway_self_enrollment.md).
 
@@ -322,7 +322,7 @@ create the Secret with key `api-key` and set `apiKey.existingSecret` instead of
 `joinKey`. `gateway.gatewayId` is ignored there; the key carries the identity.
 
 To move an installed gateway to a join key, create the join-key Secret, make
-sure `image.digest` is gateway v2.0.0, then swap `apiKey` for `joinKey`
+sure `image.digest` is gateway v2.0.1, then swap `apiKey` for `joinKey`
 in your values and `helm upgrade` to chart 0.5.0 or later. The gateway keeps its
 peer ID but enrolls as a new credential. If the old API key carries the same
 label in the console, Optimum either revokes it at enrollment (same type and
