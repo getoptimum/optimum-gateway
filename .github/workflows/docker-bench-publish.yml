@@ -101,6 +101,8 @@ jobs:
           provenance: mode=max
           secrets: |
             github_token=${{ steps.go-setup.outputs.token }}
+          build-args: |
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}
           tags: |
             ${{ env.DOCKER_ORG }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
             ${{ steps.meta.outputs.extra_tag != '' && format('{0}/{1}:{2}', env.DOCKER_ORG, env.IMAGE_NAME, steps.meta.outputs.extra_tag) || '' }}
