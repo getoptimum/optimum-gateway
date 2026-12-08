@@ -28,7 +28,11 @@ type SubscribeRequest struct {
 	Topics []string               `protobuf:"bytes,2,rep,name=topics,proto3" json:"topics,omitempty"` // validated only; v1 has one topic, so nothing is filtered
 	// token carries a refreshed aud=stream JWT on a later message. Ignored on
 	// the first, which authenticates from the authorization header as before.
-	Token         string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	Token string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	// block is a block to publish, as the gossip payload snappy(SSZ(SignedBeaconBlock)).
+	// Empty means no block. A block on the first
+	// message is an error. When a message carries both, token applies before block.
+	Block         []byte `protobuf:"bytes,4,opt,name=block,proto3" json:"block,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -82,6 +86,13 @@ func (x *SubscribeRequest) GetToken() string {
 		return x.Token
 	}
 	return ""
+}
+
+func (x *SubscribeRequest) GetBlock() []byte {
+	if x != nil {
+		return x.Block
+	}
+	return nil
 }
 
 // BlockEvent is one frame: a block observation, a lag signal, or a liveness
@@ -432,11 +443,12 @@ var File_getoptimum_optimum_gateway_service_stream_v1_stream_proto protoreflect.
 
 const file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDesc = "" +
 	"\n" +
-	"9getoptimum/optimum_gateway/service/stream/v1/stream.proto\x12,getoptimum.optimum_gateway.service.stream.v1\"T\n" +
+	"9getoptimum/optimum_gateway/service/stream/v1/stream.proto\x12,getoptimum.optimum_gateway.service.stream.v1\"j\n" +
 	"\x10SubscribeRequest\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x16\n" +
 	"\x06topics\x18\x02 \x03(\tR\x06topics\x12\x14\n" +
-	"\x05token\x18\x03 \x01(\tR\x05token\"\x8b\x02\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\x12\x14\n" +
+	"\x05block\x18\x04 \x01(\fR\x05block\"\x8b\x02\n" +
 	"\n" +
 	"BlockEvent\x12K\n" +
 	"\x05block\x18\x01 \x01(\v23.getoptimum.optimum_gateway.service.stream.v1.BlockH\x00R\x05block\x12N\n" +
