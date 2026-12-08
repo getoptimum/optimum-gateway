@@ -175,7 +175,7 @@ func main() {
 	// exist before the gateway so it can be wired as an emit sink; WS and gRPC
 	// share the one hub.
 	var streamServer *stream.Server
-	var streamGRPCServer *stream.GRPCServer
+	var streamGRPCServer, streamPushServer *stream.GRPCServer
 	var hub *streamhub.Service
 	if appConf.StreamEnable {
 		hub = streamhub.New()
@@ -188,12 +188,12 @@ func main() {
 	// The authenticator needs the app chain, which the gateway's fork manager owns.
 	if hub != nil {
 		authenticator := stream.NewConsumerAuthenticator(authMgr, srvGateway.GetForkDigestManager().AppChain(), appConf.StreamRequireAuth)
-		// One limiter across both transports keeps the caps global, not
-		// per-transport; config validation guarantees the caps are > 0.
+		// One limiter across every listener keeps the caps global, not
+		// per-listener; config validation guarantees the caps are > 0.
 		limiter := stream.NewConnLimiter(appConf.StreamMaxConns, appConf.StreamMaxConnsPerSub)
-		// Both transports share every setting but the listen address. Each
-		// constructor copies what it is given, so reassigning Addr between the
-		// two calls is safe.
+		// Every listener shares every setting but the listen address. Each
+		// constructor copies what it is given, so reassigning Addr between
+		// calls is safe.
 		streamCfg := stream.Config{
 			MaxConns:          appConf.StreamMaxConns,
 			MaxConnsPerSub:    appConf.StreamMaxConnsPerSub,
@@ -206,12 +206,13 @@ func main() {
 		streamCfg.Addr = appConf.StreamAddr
 		streamServer = stream.NewServer(hub, authenticator, &streamCfg, l)
 		streamCfg.Addr = appConf.StreamGRPCAddr
-		// Interface var, not *gateway.Service: nil disables publishing.
-		var publisher stream.BlockPublisher
+		// The public listener never publishes (nil publisher); pushes use their
+		// own loopback listener so the public one keeps a small receive limit.
+		streamGRPCServer = stream.NewGRPCServer(hub, authenticator, &streamCfg, l, nil)
 		if appConf.StreamPublishEnable {
-			publisher = srvGateway
+			streamCfg.Addr = appConf.StreamPublishGRPCAddr
+			streamPushServer = stream.NewGRPCServer(hub, authenticator, &streamCfg, l, srvGateway)
 		}
-		streamGRPCServer = stream.NewGRPCServer(hub, authenticator, &streamCfg, l, publisher)
 	}
 
 	if err = srvGateway.Run(); err != nil {
@@ -242,6 +243,14 @@ func main() {
 		}()
 	}
 
+	if streamPushServer != nil {
+		go func() {
+			if runErr := streamPushServer.Run(); runErr != nil && !errors.Is(runErr, grpc.ErrServerStopped) {
+				l.Fatal("failed to run stream push grpc server", runErr)
+			}
+		}()
+	}
+
 	<-c // This blocks the main thread until an interrupt is received
 	cancel()
 	_ = appRouter.Stop()
@@ -252,6 +261,9 @@ func main() {
 	}
 	if streamGRPCServer != nil {
 		streamGRPCServer.Stop()
+	}
+	if streamPushServer != nil {
+		streamPushServer.Stop()
 	}
 	srvGateway.Stop()
 	if lokiDone != nil {

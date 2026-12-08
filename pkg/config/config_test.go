@@ -452,6 +452,7 @@ func TestStreamValidation(t *testing.T) {
 		// publish a consumer feed on every interface (ADR-0011 §Exposure).
 		require.Equal(t, "127.0.0.1:9600", cfg.StreamAddr)
 		require.Equal(t, "127.0.0.1:9601", cfg.StreamGRPCAddr)
+		require.Equal(t, "127.0.0.1:9602", cfg.StreamPublishGRPCAddr)
 	})
 
 	t.Run("auth off on default bind allowed", func(t *testing.T) {
@@ -498,6 +499,8 @@ func TestStreamValidation(t *testing.T) {
 	})
 
 	t.Run("stream_publish_enable rules", func(t *testing.T) {
+		const publishAddrEnv = "OPT_STREAM_PUBLISH_GRPC_ADDR"
+		const loopbackErr = "stream_publish_enable requires a loopback IP stream_publish_grpc_addr with a non-zero port"
 		cases := []struct {
 			name string
 			env  map[string]string
@@ -507,10 +510,15 @@ func TestStreamValidation(t *testing.T) {
 			{"needs stream_enable", map[string]string{"OPT_STREAM_ENABLE": "false"}, "stream_publish_enable requires stream_enable"},
 			{"needs auth", map[string]string{"OPT_STREAM_REQUIRE_AUTH": "false"}, "stream_publish_enable requires stream_require_auth"},
 			{"not with stream_only", map[string]string{"OPT_STREAM_ONLY": "true"}, "stream_only: false"},
-			{"wildcard v4", map[string]string{"OPT_STREAM_GRPC_ADDR": "0.0.0.0:9100"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
-			{"empty host", map[string]string{"OPT_STREAM_GRPC_ADDR": ":9100"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
-			{"wildcard v6", map[string]string{"OPT_STREAM_GRPC_ADDR": "[::]:9100"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
-			{"hostname", map[string]string{"OPT_STREAM_GRPC_ADDR": "localhost:9601"}, "stream_publish_enable requires a loopback IP stream_grpc_addr"},
+			{"wildcard v4", map[string]string{publishAddrEnv: "0.0.0.0:9602"}, loopbackErr},
+			{"empty host", map[string]string{publishAddrEnv: ":9602"}, loopbackErr},
+			{"wildcard v6", map[string]string{publishAddrEnv: "[::]:9602"}, loopbackErr},
+			{"hostname", map[string]string{publishAddrEnv: "localhost:9602"}, loopbackErr},
+			{"empty value", map[string]string{publishAddrEnv: ""}, loopbackErr},
+			{"port zero", map[string]string{publishAddrEnv: "127.0.0.1:0"}, loopbackErr},
+			{"same as stream_addr", map[string]string{publishAddrEnv: "127.0.0.1:9600"}, "stream_publish_grpc_addr and stream_addr must differ"},
+			{"same as stream_grpc_addr", map[string]string{publishAddrEnv: "127.0.0.1:9601"}, "stream_publish_grpc_addr and stream_grpc_addr must differ"},
+			{"public stream_grpc_addr", map[string]string{"OPT_STREAM_GRPC_ADDR": "0.0.0.0:9601"}, ""},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -527,9 +535,17 @@ func TestStreamValidation(t *testing.T) {
 					return
 				}
 				require.ErrorContains(t, err, tc.want)
-				require.ErrorContains(t, err, "stream_publish_enable")
+				require.ErrorContains(t, err, "stream_publish")
 			})
 		}
+	})
+
+	t.Run("stream_publish_grpc_addr is not validated with publish off", func(t *testing.T) {
+		base(t)
+		t.Setenv("OPT_STREAM_ENABLE", "true")
+		t.Setenv("OPT_STREAM_PUBLISH_GRPC_ADDR", "0.0.0.0:9602")
+		_, err := config.LoadConfig("")
+		require.NoError(t, err)
 	})
 
 	t.Run("heartbeat on by default, may be disabled, never negative", func(t *testing.T) {

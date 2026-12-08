@@ -417,6 +417,8 @@ func TestGRPC_PushWithoutGrantIsDenied(t *testing.T) {
 	require.Equal(t, denied+1, streamPublishCount(t, telemetry.StreamPublishDenied))
 }
 
+// TestGRPC_PushWithNilPublisherIsDenied: the public listener has no publisher,
+// so a token with the stream:publish grant is still denied there.
 func TestGRPC_PushWithNilPublisherIsDenied(t *testing.T) {
 	sub, _, _ := pushRig(t, "tok-pub", nil)
 	total, denied := streamPublishTotal(t), streamPublishCount(t, telemetry.StreamPublishDenied)
@@ -520,14 +522,40 @@ func TestGRPC_PublishOnAcceptsLargestBlockWithToken(t *testing.T) {
 	require.Equal(t, 1, pub.published())
 }
 
-// TestGRPC_PublishOffRejectsMessageOver4MiB: without a publisher the gRPC
-// default limit stays and ends the stream.
-func TestGRPC_PublishOffRejectsMessageOver4MiB(t *testing.T) {
+// TestGRPC_ConsumerListenerRejectsMessageOver64KiB: a server without a
+// publisher (the public stream_grpc_addr listener) caps receives at 64 KiB and
+// ends the stream.
+func TestGRPC_ConsumerListenerRejectsMessageOver64KiB(t *testing.T) {
+	// given
 	sub, _, _ := pushRig(t, "tok-pub", nil)
+	total := streamPublishTotal(t)
 
-	_ = sub.Send(&streamv1.SubscribeRequest{Block: make([]byte, 5<<20)})
+	// when
+	_ = sub.Send(&streamv1.SubscribeRequest{Block: make([]byte, consumerMaxRecvMsgSize+1)})
 
+	// then
 	require.Equal(t, codes.ResourceExhausted, status.Code(recvEnd(t, sub)))
+	require.Equal(t, total, streamPublishTotal(t), "the oversized message is dropped by gRPC before any publish accounting")
+}
+
+// TestGRPC_ConsumerListenerAcceptsLargeTokenRefresh: the 64 KiB cap leaves room
+// for a JWT-sized token, and the refresh does not disturb delivery.
+func TestGRPC_ConsumerListenerAcceptsLargeTokenRefresh(t *testing.T) {
+	// given
+	long := strings.Repeat("j", 4<<10)
+	auth := newSubjectAuth(map[string]string{"tok": testSubject, long: testSubject})
+	client, _, hub := newGRPCTestServerWithPublisher(t, &Config{HeartbeatInterval: 20 * time.Millisecond}, auth, nil)
+	sub := subscribeGRPC(bearerCtx(t, "tok"), t, client, &streamv1.SubscribeRequest{})
+	waitSubscribed(t, hub, 1)
+
+	// when
+	require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Token: long}))
+
+	// then
+	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetHeartbeat() != nil }))
+	hub.Emit(sampleEvent())
+	require.NotNil(t, recvUntil(t, sub, func(ev *streamv1.BlockEvent) bool { return ev.GetBlock() != nil }))
+	require.Equal(t, 1, hub.SubscriberCount(), "a refresh must not churn the subscription")
 }
 
 // TestGRPC_HalfCloseAfterFirstMessageKeepsStreaming: the receive goroutine
