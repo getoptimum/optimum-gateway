@@ -31,12 +31,17 @@ Keep one sidecar per beacon node. A balancer that sends the CL connection to a d
 
 Publish **33212** (CL clients) and **33213** (Optimum mump2p mesh) to the network. Bind **48123** to localhost only — metrics and health stay available on the host (e.g. local Grafana) but are not reachable from the public internet. Optimum receives telemetry via remote push; you do not need to expose 48123 externally.
 
+Export `OPT_API_KEY` and the `OPT_GATEWAY_CLUSTER_ID` assigned during onboarding in your shell before running this environment-only example:
+
 ```bash
 docker run --shm-size=1g -p 33212:33212 -p 33213:33213 -p 127.0.0.1:48123:48123 \
   --name optimum-gateway \
-  -e OPT_API_KEY=ogw_live_xxx \
-  getoptimum/gateway:v2.0.1
+  -e OPT_API_KEY \
+  -e OPT_GATEWAY_CLUSTER_ID \
+  getoptimum/gateway:v2.0.1 -config=
 ```
+
+The empty `-config=` argument tells the gateway to skip loading a YAML file. For a persistent deployment with mounted configuration and identity directories, follow the [Quick Start](01_quick_start.md#run).
 
 Passing `--shm-size=1g` gives the v2.0.1 shared-memory lanes headroom beyond Docker's 64 MB default `/dev/shm`. On Kubernetes, mount a `Memory` `emptyDir` at `/dev/shm` (enabled by default in Helm chart `0.5.0+`; see [Shared memory (`/dev/shm`)](05_kubernetes.md#shared-memory)).
 

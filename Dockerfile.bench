@@ -49,12 +49,16 @@ RUN --mount=type=ssh,required=false \
 
 COPY . .
 
+# VERSION is the release tag on a v* build, empty otherwise. Same stamp as the
+# release image: Go will not embed a v2+ tag into this unversioned module.
+ARG VERSION=""
+
 # -linkmode=external forces the cgo external linker so the resulting binary is
 # dynamically linked against glibc (libc.so.6, ld-linux-x86-64.so.2). Shadow
 # requires a dynamic ELF — a fully-static binary is rejected by its libc shim.
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    go build -ldflags='-linkmode=external' -o /gateway/optimum-gateway ./cmd
+    go build -ldflags="-linkmode=external -X github.com/getoptimum/optimum-gateway/pkg/config.BuildVersion=${VERSION}" -o /gateway/optimum-gateway ./cmd
 
 FROM debian:bookworm-slim
 
