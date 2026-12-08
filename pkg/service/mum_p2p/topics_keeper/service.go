@@ -24,6 +24,7 @@ type Service struct {
 	topicsMap   *syncx.RWMap[string, struct{}]
 	topicsChan  chan string
 	storagePath string
+	done        chan struct{} // closed when the persist loop exits
 }
 
 func NewService(ctx context.Context, log logger.AppLogger, storageFolder string) *Service {
@@ -33,6 +34,7 @@ func NewService(ctx context.Context, log logger.AppLogger, storageFolder string)
 		topicsMap:   syncx.NewRWMap[string, struct{}](),
 		topicsChan:  make(chan string, 100),
 		storagePath: path.Join(storageFolder, fileNameTopicsDump),
+		done:        make(chan struct{}),
 	}
 	srv.loadData()
 	go srv.persist()
@@ -40,6 +42,7 @@ func NewService(ctx context.Context, log logger.AppLogger, storageFolder string)
 }
 
 func (tk *Service) persist() {
+	defer close(tk.done)
 	for {
 		select {
 		case <-tk.ctx.Done():

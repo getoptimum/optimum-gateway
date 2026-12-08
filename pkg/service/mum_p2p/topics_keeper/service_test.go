@@ -17,28 +17,22 @@ import (
 const topicsDumpFile = "topics.dump"
 
 func TestNewServiceWithMissingFileStartsEmpty(t *testing.T) {
-	cnt := test_utils.GetClean(t)
-
-	svc := topics_keeper.NewService(cnt.Ctx, cnt.Log, t.TempDir())
+	svc, _ := newService(t, t.TempDir())
 	require.Empty(t, svc.GetAllTopics())
 }
 
 func TestNewServiceLoadsPersistedTopics(t *testing.T) {
-	cnt := test_utils.GetClean(t)
-
 	dir := t.TempDir()
 	writeTopicsDump(t, dir, []string{"topic-a", "", "   ", "topic-b"})
 
-	svc := topics_keeper.NewService(cnt.Ctx, cnt.Log, dir)
+	svc, _ := newService(t, dir)
 
 	require.ElementsMatch(t, []string{"topic-a", "topic-b"}, svc.GetAllTopics())
 }
 
 func TestAddTopicPersistsTopics(t *testing.T) {
-	cnt := test_utils.GetClean(t)
-
 	dir := t.TempDir()
-	svc := topics_keeper.NewService(cnt.Ctx, cnt.Log, dir)
+	svc, _ := newService(t, dir)
 
 	svc.AddTopic("topic-c")
 	svc.AddTopic("topic-d")
@@ -50,12 +44,10 @@ func TestAddTopicPersistsTopics(t *testing.T) {
 }
 
 func TestRemoveTopicPersistsTopics(t *testing.T) {
-	cnt := test_utils.GetClean(t)
-
 	dir := t.TempDir()
 	writeTopicsDump(t, dir, []string{"topic-e", "topic-f"})
 
-	svc := topics_keeper.NewService(cnt.Ctx, cnt.Log, dir)
+	svc, _ := newService(t, dir)
 	svc.RemoveTopic("topic-e")
 
 	require.Eventually(t, func() bool {
@@ -66,20 +58,32 @@ func TestRemoveTopicPersistsTopics(t *testing.T) {
 }
 
 func TestDumpDataWritesCurrentTopics(t *testing.T) {
-	cnt := test_utils.GetClean(t)
-
-	ctx, cancel := context.WithCancel(cnt.Ctx)
-	t.Cleanup(cancel)
-
 	dir := t.TempDir()
-	svc := topics_keeper.NewService(ctx, cnt.Log, dir)
-	cancel() // stop async persist; this test exercises DumpData directly
+	svc, stop := newService(t, dir)
+	stop() // stop async persist; this test exercises DumpData directly
 
 	svc.AddTopic("topic-g")
 	svc.AddTopic("topic-h")
 	svc.DumpData()
 
 	require.ElementsMatch(t, []string{"topic-g", "topic-h"}, readTopicsDump(t, dir))
+}
+
+// newService starts a keeper on dir. The returned stop cancels its context and
+// waits for the persist loop to exit; cleanup calls it too. Create dir before
+// calling, so the temp dir is removed only after the last write.
+func newService(t *testing.T, dir string) (svc *topics_keeper.Service, stop func()) {
+	t.Helper()
+
+	cnt := test_utils.GetClean(t)
+	ctx, cancel := context.WithCancel(cnt.Ctx)
+	svc = topics_keeper.NewService(ctx, cnt.Log, dir)
+	stop = func() {
+		cancel()
+		<-svc.PersistDone()
+	}
+	t.Cleanup(stop)
+	return svc, stop
 }
 
 func writeTopicsDump(t *testing.T, dir string, topics []string) {
