@@ -518,6 +518,9 @@ func TestStreamValidation(t *testing.T) {
 			{"port zero", map[string]string{publishAddrEnv: "127.0.0.1:0"}, loopbackErr},
 			{"same as stream_addr", map[string]string{publishAddrEnv: "127.0.0.1:9600"}, "stream_publish_grpc_addr and stream_addr must differ"},
 			{"same as stream_grpc_addr", map[string]string{publishAddrEnv: "127.0.0.1:9601"}, "stream_publish_grpc_addr and stream_grpc_addr must differ"},
+			{"same as stream_grpc_addr in another IPv6 form", map[string]string{publishAddrEnv: "[::1]:9602", "OPT_STREAM_GRPC_ADDR": "[0:0:0:0:0:0:0:1]:9602"}, "stream_publish_grpc_addr and stream_grpc_addr must differ"},
+			{"stream_grpc_addr wildcard on the same port", map[string]string{"OPT_STREAM_GRPC_ADDR": "0.0.0.0:9602"}, "stream_publish_grpc_addr and stream_grpc_addr must differ"},
+			{"stream_addr empty host on the same port", map[string]string{"OPT_STREAM_ADDR": ":9602"}, "stream_publish_grpc_addr and stream_addr must differ"},
 			{"public stream_grpc_addr", map[string]string{"OPT_STREAM_GRPC_ADDR": "0.0.0.0:9601"}, ""},
 		}
 		for _, tc := range cases {

@@ -103,7 +103,7 @@ Consumers present a JWT minted by `auth.getoptimum.io` for a new audience
 | `OPT_STREAM_ADDR` / `stream_addr`                           | `127.0.0.1:9600` | WebSocket/HTTP listener.                                        |
 | `OPT_STREAM_GRPC_ADDR` / `stream_grpc_addr`                 | `127.0.0.1:9601` | gRPC listener.                                                  |
 | `OPT_STREAM_REQUIRE_AUTH` / `stream_require_auth`           | `true`           | Verify consumer JWTs; `false` only for local dev.               |
-| `OPT_STREAM_MAX_CONNS` / `stream_max_conns`                 | `256`            | Global connection cap.                                          |
+| `OPT_STREAM_MAX_CONNS` / `stream_max_conns`                 | `256`            | Connection cap shared by WS and public gRPC; push has its own.  |
 | `OPT_STREAM_MAX_CONNS_PER_SUB` / `stream_max_conns_per_sub` | `8`              | Per-subject connection cap.                                     |
 | `OPT_STREAM_BUFFER_SIZE` / `stream_buffer_size`             | `64`             | Per-connection ring buffer depth (drop-on-overflow).            |
 
@@ -333,11 +333,16 @@ cut at the first re-verification after their token expires.
 `127.0.0.1:9602`), a second gRPC server for the same `Subscribe` RPC. The
 address must be a loopback IP literal with a non-zero port and must differ from
 `stream_addr` and `stream_grpc_addr`. It is opened only when
-`stream_publish_enable` is on, and it has the same authentication, caps (one
-global limiter shared with the other stream listeners), heartbeat and re-auth.
+`stream_publish_enable` is on, and it has the same authentication, heartbeat and
+re-auth. Its connection limiter is separate (same caps) so public consumers
+cannot fill its slots; WS and public gRPC share one limiter. The push limiter
+leaves the process-wide oldest-connection gauge to the public one.
 
 The public `stream_grpc_addr` never publishes: a block there publishes nothing,
-counts `denied` and ends the stream with `PermissionDenied`. It accepts client
+counts `denied` and ends the stream with `PermissionDenied`. A message over
+64 KiB is rejected by gRPC first (`ResourceExhausted`, nothing counted), and a
+block whose current token no longer verifies ends with `Unauthenticated`
+(counted `denied`). It accepts client
 messages up to 64 KiB, with publish on or off, so a read-token holder can no
 longer make the gateway buffer a message of about 11.7 MiB per stream. The push
 listener keeps the receive limit of the largest compressed gossip block plus

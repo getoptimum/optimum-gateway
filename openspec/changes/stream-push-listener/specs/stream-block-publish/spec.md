@@ -11,9 +11,8 @@ listener, so the public listener can use a small receive limit.
 When `stream_publish_enable` is on, the gateway SHALL also serve the gRPC block
 stream on `stream_publish_grpc_addr` (`OPT_STREAM_PUBLISH_GRPC_ADDR`, default
 `127.0.0.1:9602`), with the same authentication, heartbeat and re-verification
-as `stream_grpc_addr` and with connection caps shared with the other stream
-listeners. It SHALL stop on shutdown with the other stream servers. When
-publish is off, the gateway SHALL NOT open it. The `stream_grpc_addr` listener
+as `stream_grpc_addr` and with its own connection limiter (same caps). It SHALL stop on shutdown with the other
+stream servers. When publish is off, the gateway SHALL NOT open it. The `stream_grpc_addr` listener
 SHALL never publish.
 
 #### Scenario: Publish on starts the push listener
@@ -93,7 +92,7 @@ with `PermissionDenied`. Each denied push SHALL publish nothing and count as
 - **THEN** the gateway ends the stream with `PermissionDenied`
 
 #### Scenario: Block on the consumer listener
-- **WHEN** `stream_publish_enable` is on and a client whose token carries `stream:publish` and the gateway's `chain_id` pushes a block on `stream_grpc_addr`
+- **WHEN** `stream_publish_enable` is on and a client whose token carries `stream:publish` and the gateway's `chain_id` pushes a block, in a message within 64 KiB, on `stream_grpc_addr`
 - **THEN** the gateway publishes nothing, counts the push as `denied`, and ends the stream with `PermissionDenied`
 
 ### Requirement: Publish-enable configuration

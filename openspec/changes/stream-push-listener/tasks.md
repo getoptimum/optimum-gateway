@@ -12,7 +12,7 @@
 
 ## 3. Wiring
 
-- [x] 3.1 In `cmd/main.go`, always build the public gRPC server without a publisher; when `StreamPublishEnable` is on, set the address to `StreamPublishGRPCAddr` and build a second server with the gateway as publisher, sharing the existing limiter (D1, D3); run it in its own goroutine and stop it after the public gRPC server and before `srvGateway.Stop()`; verify `go build ./cmd/...`
+- [x] 3.1 In `cmd/main.go`, via the new `newStreamGRPCServers` (covered by `cmd/main_test.go`: publish off has no push server; a block is denied on the public server and published on the push server), always build the public gRPC server without a publisher; when `StreamPublishEnable` is on, set the address to `StreamPublishGRPCAddr` and build a second server with the gateway as publisher, with its own `NewPushConnLimiter` limiter (D1, D3); run it in its own goroutine and stop it after the public gRPC server and before `srvGateway.Stop()`; verify `go build ./cmd/...`
 
 ## 4. Docs
 

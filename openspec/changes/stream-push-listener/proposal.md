@@ -18,11 +18,14 @@ the same listener, so the rule is ineffective in that common topology.
 
 - Block push moves to its own listener, `stream_publish_grpc_addr`, served by a
   second gRPC server for the same stream service. It uses the same
-  authentication, connection caps (shared with the other stream listeners),
-  heartbeat and re-verification, and keeps the large receive limit.
+  authentication, heartbeat and re-verification, and keeps the large receive
+  limit. It has its own connection limiter (same caps as the public
+  listeners), so public consumers cannot fill its slots.
 - The public `stream_grpc_addr` listener never publishes. A block pushed there
   is denied: the push counts as `denied` and the stream ends with
-  `PermissionDenied`.
+  `PermissionDenied`. Exceptions: a message over 64 KiB is rejected by gRPC
+  first (`ResourceExhausted`, nothing counted), and a block whose current token
+  no longer verifies ends with `Unauthenticated` (counted `denied`).
 - The public `stream_grpc_addr` listener accepts client messages up to 64 KiB,
   with publish on or off. A larger message ends the stream with
   `ResourceExhausted`.
@@ -41,7 +44,7 @@ Non-goals:
 - No proto or wire change: same RPC, same messages.
 - No TLS on the push listener.
 - No rate limiting and no block signature check.
-- No separate connection limiter and no per-listener caps.
+- A shared limiter across all listeners, and per-listener cap settings.
 - WebSocket is unchanged.
 - No user docs version: publish is not documented in `docs/versions` yet.
 - No per-listener labels on logs or metrics.
@@ -66,12 +69,15 @@ None.
 - Wire compatibility: none. Read-only clients are unaffected unless they send
   messages above 64 KiB.
 - Metrics: no new or changed metric names. `stream_publish_total{outcome}` and
-  the connection metrics cover both listeners.
+  the connection count covers both listeners; the oldest-connection gauge
+  covers only the WS and public gRPC listeners.
 - CL client compatibility: none.
 - Docs: ADR-0011 is amended and `AGENTS.md` shutdown order is updated.
 - External follow-ups: the turbonet gateway-bridge must point its
   `gateway_grpc_addr` at `127.0.0.1:9602`; infrastructure ansible must render
   `stream_publish_grpc_addr` wherever publish is enabled.
+- Rollback: point pushers back at the old address and deploy the previous
+  gateway version.
 - Archive order: this change modifies a capability whose spec lands only when
   `stream-block-publish` is archived. Archive `stream-block-publish` before this
   change.
