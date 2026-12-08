@@ -182,7 +182,7 @@ arrival time when none is recorded yet for that slot.
 - **THEN** the latency record holds the push time as the mump2p time, the later mump2p copy fills only the mump2p peer fields, and the first-seen counter for `stream` increases by one
 
 #### Scenario: Self-echo of a push
-- **WHEN** `ExcludeSelfMessages` is off and the local mump2p node delivers the pushed block back to the gateway
+- **WHEN** `ExcludeSelfMessages` is off, a block is pushed once, and the local mump2p node delivers it back to the gateway
 - **THEN** subscribers receive one event with `source = "stream"` and one with `source = "mump2p"`, and health does not change
 
 ### Requirement: Publication of a pushed block
@@ -191,7 +191,7 @@ subject to the same propagation switch and forwarding rules as a block from
 mump2p. The topic SHALL be the beacon-block topic of the active fork digest.
 
 #### Scenario: Fresh block
-- **WHEN** an authorized client pushes a fresh block the gateway has not seen
+- **WHEN** CL forwarding is enabled for this block and an authorized client pushes a fresh block the gateway has not seen
 - **THEN** the gateway publishes it to mump2p and to the CL, and subscribers receive it with `source = "stream"`
 
 #### Scenario: CL forwarding gated off
@@ -240,7 +240,7 @@ framing and a token. When it is off, the server SHALL keep the gRPC default
 receive limit of 4 MiB.
 
 #### Scenario: Large message with publish on
-- **WHEN** publish is on and an authorized client sends a block field larger than 4 MiB
+- **WHEN** publish is on and an authorized client sends a block field larger than 4 MiB that is within the configured receive limit
 - **THEN** the gateway receives and processes it without a size error
 
 #### Scenario: Large message with publish off
