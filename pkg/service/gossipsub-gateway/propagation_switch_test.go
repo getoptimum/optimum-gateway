@@ -144,3 +144,21 @@ func TestPropagationSwitchMumP2PToCL(t *testing.T) {
 		})
 	}
 }
+
+// Pins that the aggregated path records CL health (publishToCLTopic(..., true)).
+func TestAggregatedToCLRecordsHealth(t *testing.T) {
+	telemetry.ResetHealth()
+	t.Cleanup(telemetry.ResetHealth)
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	attestationTopic := "/eth2/deadbeef/beacon_attestation_31/ssz_snappy"
+	joinCLTopic(t, svc, attestationTopic)
+
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: mumP2PAggregatedMessagesTopic,
+		Message: naiveAggregate(t, attestationTopic, validAttestation(t)),
+	})
+
+	// The publish is synchronous and health is recorded only after a real tp.Publish.
+	require.Equal(t, int64(1), telemetry.HealthCL())
+}

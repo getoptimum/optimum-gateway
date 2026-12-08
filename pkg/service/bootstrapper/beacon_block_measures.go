@@ -111,6 +111,9 @@ func (s *Service) composeBlockTelemetry(ev *blockArrival) {
 		created.UpstreamPeerID = ev.upstreamPeerID
 		// Record routing information for hop-by-hop latency analysis
 		telemetry.RecordBlockPathArrival(true, ev.recvAt, created.SlotTime, ev.originGatewayID, ev.upstreamPeerID)
+	case entities.SourceStream:
+		// Push counts as mump2p arrival time; peer fields stay empty and no path metric (ADR-0011).
+		created.MumSeenAtMs = ev.recvAt
 	case entities.SourceLibP2P:
 		created.EthSeenAtMs = ev.recvAt // mark time when we received block from libp2p
 		created.EthUpstreamPeerID = ev.upstreamPeerID
@@ -127,6 +130,10 @@ func (s *Service) composeBlockTelemetry(ev *blockArrival) {
 			if value.EthSeenAtMs == 0 {
 				value.EthSeenAtMs = ev.recvAt
 				value.EthUpstreamPeerID = ev.upstreamPeerID
+			}
+		case entities.SourceStream:
+			if value.MumSeenAtMs == 0 {
+				value.MumSeenAtMs = ev.recvAt
 			}
 		case entities.SourceMumP2P:
 			// Publish sets t_mum_seen with no peer, so the first copy still fills the peer.

@@ -1,11 +1,13 @@
 package stream
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
 )
 
@@ -184,4 +186,29 @@ func TestWithDefaultsHeartbeatInterval(t *testing.T) {
 			require.Equal(t, tc.want, withDefaults(&in).HeartbeatInterval)
 		})
 	}
+}
+
+// refreshDuringCheck fails the old token and, like a concurrent refresh, swaps
+// in a new one while the check is still running.
+type refreshDuringCheck struct{ c *connAuth }
+
+func (a refreshDuringCheck) Authenticate(token string) (Identity, error) {
+	if token == testTok1 {
+		next := testTok2
+		a.c.token.Store(&next)
+		return Identity{}, errors.New("token expired")
+	}
+	return Identity{Subject: testSubject}, nil
+}
+
+// TestReverifySkipsCutWhenRefreshedDuringCheck: a refresh that lands while the
+// old token is being checked must not end the stream.
+func TestReverifySkipsCutWhenRefreshedDuringCheck(t *testing.T) {
+	c := &connAuth{log: logger.NewAppSLogger(logger.Debug), subject: testSubject}
+	c.auth = refreshDuringCheck{c: c}
+	old := testTok1
+	c.token.Store(&old)
+
+	require.False(t, c.reverify(), "the refreshed token gets the next tick")
+	require.False(t, c.reverify(), "the refreshed token verifies")
 }

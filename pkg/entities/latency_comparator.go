@@ -5,6 +5,7 @@ type Source string
 const (
 	SourceLibP2P Source = "libp2p"
 	SourceMumP2P Source = "mump2p"
+	SourceStream Source = "stream"
 )
 
 func (s Source) String() string {
