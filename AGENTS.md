@@ -23,6 +23,7 @@ cmd/main.go
 │   ├── aggregator.Service           (Batch attestations into containers)
 │   └── channels: clMessages, mumP2PMessages
 ├── telemetry service           (Prometheus, Loki, Mimir pushers)
+├── stream servers              (Consumer block stream: WebSocket + gRPC, fed by streamhub; ADR-0011)
 └── HTTP router (Fiber)          (Metrics, /api/v1/*, /health)
 ```
 
@@ -42,8 +43,8 @@ make build           # Builds into ./bin/optimum-gateway
 make build-rlnc-server # Builds the required ./bin/rlnc-server companion
 make run-rlnc-server # Runs the RLNC shared-memory server
 make run             # go run cmd/main.go -config config/app_conf.yml
-make test            # Go test suite; coverage is reported here, threshold checked by make coverage
-make lint            # Installs/runs golangci-lint on ./... (see Makefile)
+CI_RUN=true PROMETHEUS_VALIDATION_SCHEME=legacy make test   # as CI runs it; without CI_RUN, TestGatewayReal runs for hours
+make lint            # go tool golangci-lint run ./...
 make proto           # Regenerate Go from .proto files
 make vulcheck        # govulncheck with hardcoded exception list
 ```
@@ -54,9 +55,10 @@ Keep `make run-rlnc-server` running in a separate terminal before `make run` or 
 
 Proto files define gRPC and aggregation messages:
 
-- `proto/getoptimum/optimum_gateway/service/aggregator/v1/aggregator.proto` — Batched message container
+- `proto/getoptimum/optimum_gateway/service/aggregator/v1/aggregator.proto` — Batched message container (→ `pkg/service/aggregator`)
+- `proto/getoptimum/optimum_gateway/service/stream/v1/stream.proto` — Consumer block stream gRPC service (→ `pkg/service/stream/v1`)
 
-After editing, run `make proto` to regenerate `pkg/service/aggregator/*.pb.go`.
+After editing, run `make proto` to regenerate the `*.pb.go` files.
 
 ### Testing Strategy
 
@@ -173,12 +175,12 @@ Always route through `message_router.Service`:
 
 ### TTL Cache for Deduplication
 
-libp2p messages and mump2p messages both cached via `messagesMap` (TTL map, 30s). **Never relies on hash alone** — also checks if already published to avoid loops.
+libp2p messages and mump2p messages both cached via `messagesMap` (TTL map, 2 min). **Never relies on hash alone** — also checks if already published to avoid loops.
 
 ### Graceful Shutdown
 
 - Main loop blocks on signal channel; receives interrupt/SIGTERM
-- Calls `appRouter.Stop()`, `srvGateway.Stop()` in order
+- Calls `appRouter.Stop()`, then the stream servers (WebSocket with a 5s timeout, then gRPC), then `srvGateway.Stop()`
 - Waits for `lokiDone` and `mimirDone` channels to flush before exit
 
 ## File Structure Essentials
@@ -195,7 +197,10 @@ pkg/
 │   ├── bootstrapper/       Remote bootstrap client, heartbeats, block latency
 │   ├── mum_p2p/            mump2p libp2p node, handshake, topics
 │   ├── telemetry/          Prometheus, Loki, Mimir remote write
-│   └── jwks_verifier/      JWT JWKS caching & verification
+│   ├── jwks_verifier/      JWT JWKS caching & verification
+│   ├── enrollment/         Issuer normalization, JWK thumbprints
+│   ├── stream/             Consumer block stream servers (WebSocket, gRPC) and auth
+│   └── streamhub/          Fan-out of block events to stream subscribers
 ├── protocol/        chain_state, consensus, forks, topics, fastssz_codegen
 ├── entities/        TopicKind, TopicMeta, CLMessage types
 ├── utils/           Topic helpers, bootstrap URL builders, retry helpers
@@ -352,32 +357,9 @@ Avoid:
 
 ---
 
-## Failure conditions
-
-Your work is considered poor if you:
-
-- change unrelated files
-- introduce new abstraction without pressure
-- fail to explain changed behavior
-- violate non-goals
-- silently alter existing semantics
-- produce vague report instead of exact changes
-- hide uncertainty
-- make code more complex than task requires
-
----
-
 ## Response style
 
-- Be exact.
-- Be concise.
-- Be technical.
-- Do not pad.
-- Do not sell the code.
-- Do not claim elegance.
-- Do not hide weak points.
-
-Use plain engineering language.
+Report exactly what changed, why, and what remains risky or unverified, in plain engineering language. State weak points directly; leave judgments of quality to the reviewer.
 
 ---
 
