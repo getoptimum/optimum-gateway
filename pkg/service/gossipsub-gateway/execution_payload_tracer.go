@@ -17,16 +17,18 @@ import (
 var executionPayloadTopicSuffix = "/" + utils.ExecutionPayloadBase + "/ssz_snappy"
 
 // executionPayloadTracer stamps every remote libp2p copy of an envelope inside
-// pubsub, before validation. Once the gateway has published the mesh copy to
-// its CL, a later libp2p copy is a pubsub duplicate that never reaches
-// handleSubscription; DuplicateMessage still sees it.
+// pubsub. The first copy is logged at DeliverMessage: with StrictNoSign and no
+// registered validators pubsub skips validation, so ValidateMessage never fires.
+// Once the gateway has published the mesh copy to its CL, a later libp2p copy
+// is a pubsub duplicate that never reaches handleSubscription; DuplicateMessage
+// still sees it.
 type executionPayloadTracer struct {
 	log logger.AppLogger
 }
 
 var _ libp2ppubsub.RawTracer = (*executionPayloadTracer)(nil)
 
-func (t *executionPayloadTracer) ValidateMessage(msg *libp2ppubsub.Message) {
+func (t *executionPayloadTracer) DeliverMessage(msg *libp2ppubsub.Message) {
 	t.arrived(msg, true)
 }
 
@@ -55,7 +57,7 @@ func (t *executionPayloadTracer) Join(string)                                 {}
 func (t *executionPayloadTracer) Leave(string)                                {}
 func (t *executionPayloadTracer) Graft(peer.ID, string)                       {}
 func (t *executionPayloadTracer) Prune(peer.ID, string)                       {}
-func (t *executionPayloadTracer) DeliverMessage(*libp2ppubsub.Message)        {}
+func (t *executionPayloadTracer) ValidateMessage(*libp2ppubsub.Message)       {}
 func (t *executionPayloadTracer) RejectMessage(*libp2ppubsub.Message, string) {}
 func (t *executionPayloadTracer) ThrottlePeer(peer.ID)                        {}
 func (t *executionPayloadTracer) RecvRPC(*libp2ppubsub.RPC)                   {}

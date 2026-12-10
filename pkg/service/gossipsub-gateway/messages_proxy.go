@@ -221,10 +221,5 @@ func (s *Service) publishToCLTopic(data []byte, topic string, recordHealth bool)
 // we do not need strong cryptographic hash here, just a fast and unique identifier
 // hash is used in time ~1-2minute, so no collisions are expected
 func (s *Service) isDuplicateMessage(message []byte) bool {
-	hash := commonhash.XXHash(message)
-	if _, exists := s.messagesMap.Get(hash); exists {
-		return true
-	}
-	s.messagesMap.Put(hash, struct{}{})
-	return false
+	return !s.messagesMap.PutIfNotExists(commonhash.XXHash(message), struct{}{})
 }

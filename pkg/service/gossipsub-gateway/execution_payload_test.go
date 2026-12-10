@@ -12,6 +12,7 @@ import (
 	libp2ppubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
+	mocknet "github.com/libp2p/go-libp2p/p2p/net/mock"
 	"github.com/stretchr/testify/require"
 
 	commonentities "github.com/getoptimum/optimum-common/pkg/entities"
@@ -77,10 +78,10 @@ func TestExecutionPayloadTracerLogsEveryLibP2PCopy(t *testing.T) {
 	payload := []byte{9, 8, 7}
 	from := peer.ID("prysm")
 
-	tr.ValidateMessage(pubsubMessage(testExecutionPayloadTopic, payload, from))
+	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, payload, from))
 	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, payload, from))
-	tr.ValidateMessage(pubsubMessage("/eth2/deadbeef/beacon_block/ssz_snappy", payload, from))
-	tr.ValidateMessage(pubsubMessage("/eth2/deadbeef/execution_payload_bid/ssz_snappy", payload, from))
+	tr.DeliverMessage(pubsubMessage("/eth2/deadbeef/beacon_block/ssz_snappy", payload, from))
+	tr.DeliverMessage(pubsubMessage("/eth2/deadbeef/execution_payload_bid/ssz_snappy", payload, from))
 
 	lines := arrivals(t, buf)
 	require.Len(t, lines, 2, "first and duplicate copies are logged, other topics are not")
@@ -93,11 +94,47 @@ func TestExecutionPayloadTracerLogsEveryLibP2PCopy(t *testing.T) {
 	}
 }
 
-func TestExecutionPayloadMumP2PArrivalIsStampedAtReceive(t *testing.T) {
-	svc, _ := newGateway(t)
-	t.Cleanup(svc.messagesMap.Close)
+// Runs real GossipSub with the gateway's StrictNoSign policy: pubsub skips
+// validation there, so a tracer hooked on ValidateMessage would log nothing.
+func TestExecutionPayloadTracerLogsFirstCopyOnRealHost(t *testing.T) {
+	ctx := t.Context()
+	mn, err := mocknet.FullMeshConnected(2)
+	require.NoError(t, err)
+	hosts := mn.Hosts()
+
 	logs, buf := arrivalLogger()
-	svc.log = logs
+	msgID := libp2ppubsub.WithMessageIdFn(func(m *pubsubpb.Message) string { return string(m.Data) })
+	opts := []libp2ppubsub.Option{libp2ppubsub.WithMessageSignaturePolicy(libp2ppubsub.StrictNoSign), msgID}
+
+	sender, err := libp2ppubsub.NewGossipSub(ctx, hosts[0], opts...)
+	require.NoError(t, err)
+	receiver, err := libp2ppubsub.NewGossipSub(ctx, hosts[1],
+		append(opts, libp2ppubsub.WithRawTracer(&executionPayloadTracer{log: logs}))...)
+	require.NoError(t, err)
+
+	sendTopic, err := sender.Join(testExecutionPayloadTopic)
+	require.NoError(t, err)
+	recvTopic, err := receiver.Join(testExecutionPayloadTopic)
+	require.NoError(t, err)
+	sub, err := recvTopic.Subscribe()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(sendTopic.ListPeers()) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	payload := []byte{9, 8, 7}
+	require.NoError(t, sendTopic.Publish(ctx, payload))
+	_, err = sub.Next(ctx)
+	require.NoError(t, err)
+
+	lines := arrivals(t, buf)
+	require.Len(t, lines, 1)
+	require.Equal(t, true, lines[0]["first_seen"])
+	require.Equal(t, executionPayloadHash(payload), lines[0]["payload_hash"])
+	require.Equal(t, hosts[0].ID().String(), lines[0]["peer"])
+}
+
+func TestExecutionPayloadMumP2PArrivalIsStampedAtReceive(t *testing.T) {
+	logs, buf := arrivalLogger()
+	svc := &Service{log: logs, nodeMumP2PStr: "self-node"}
 	payload := []byte{9, 8, 7}
 
 	svc.logMumP2PExecutionPayloadArrival(&commonentities.P2PMessage{
