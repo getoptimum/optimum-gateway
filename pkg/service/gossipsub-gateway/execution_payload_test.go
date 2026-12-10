@@ -214,13 +214,94 @@ func TestExecutionPayloadPropagationOffDoesNotCountSkip(t *testing.T) {
 	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)
 	disablePropagation(t, svc)
 
-	before := executionPayloadCount(t, "execution_payload_skipped_total", "cl")
+	before := executionPayloadCount(t, "execution_payload_skipped_total", directionCL)
 	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
 		SourceNodeID: testPeerID,
 		Topic:        testExecutionPayloadTopic,
 		Message:      make([]byte, consensus.MaxCompressedGossipSize()+1),
 	})
-	require.Equal(t, before, executionPayloadCount(t, "execution_payload_skipped_total", "cl"))
+	require.Equal(t, before, executionPayloadCount(t, "execution_payload_skipped_total", directionCL))
+}
+
+func TestExecutionPayloadPropagationOffDoesNotDeliverToCL(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	sub := joinCLTopic(t, svc, testExecutionPayloadTopic)
+	disablePropagation(t, svc)
+
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: []byte{11, 12, 13},
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	_, err := sub.Next(ctx)
+	require.Error(t, err, "in-budget envelope must not reach the CL when propagation is disabled")
+}
+
+func TestExecutionPayloadHermesReachesTheCL(t *testing.T) {
+	svc, _ := newGatewayOfType(t, commonentities.GatewayTypeHermes)
+	t.Cleanup(svc.messagesMap.Close)
+	sub := joinCLTopic(t, svc, testExecutionPayloadTopic)
+
+	payload := []byte{21, 22, 23}
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: payload,
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := sub.Next(ctx)
+	require.NoError(t, err, "Hermes must deliver execution_payload to its CL")
+	require.Equal(t, payload, got.Data)
+}
+
+func TestExecutionPayloadSelfEchoDoesNotReachTheCL(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	sub := joinCLTopic(t, svc, testExecutionPayloadTopic)
+
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: svc.nodeMumP2PStr, Topic: testExecutionPayloadTopic, Message: []byte{31, 32, 33},
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	_, err := sub.Next(ctx)
+	require.Error(t, err, "a self-echoed mump2p envelope must not be forwarded to the CL")
+}
+
+func TestExecutionPayloadCrossDirectionDedup(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)
+	sub := joinCLTopic(t, svc, testExecutionPayloadTopic)
+
+	// CL receives first -> mump2p copy of the same bytes must not loop back to CL.
+	fromCL := []byte{41, 42, 43}
+	beforeMum := executionPayloadCount(t, "execution_payload_received_total", directionMumP2P)
+	svc.processCLExecutionPayload(svc.log, &entities.CLMessage{
+		Topic: testExecutionPayloadTopic, Message: fromCL,
+	})
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: fromCL,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	_, err := sub.Next(ctx)
+	require.Error(t, err, "envelope already seen from CL must not be echoed back to CL")
+	require.Equal(t, beforeMum, executionPayloadCount(t, "execution_payload_received_total", directionMumP2P))
+
+	// mump2p receives first -> CL copy of the same bytes must not be counted/re-published.
+	fromMum := []byte{51, 52, 53}
+	beforeCL := executionPayloadCount(t, "execution_payload_received_total", directionCL)
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: fromMum,
+	})
+	svc.processCLExecutionPayload(svc.log, &entities.CLMessage{
+		Topic: testExecutionPayloadTopic, Message: fromMum,
+	})
+	require.Equal(t, beforeCL, executionPayloadCount(t, "execution_payload_received_total", directionCL))
 }
 
 func executionPayloadCount(t *testing.T, name, direction string) float64 {

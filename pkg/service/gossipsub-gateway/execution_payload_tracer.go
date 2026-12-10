@@ -2,7 +2,6 @@ package gossipsub_gateway
 
 import (
 	"strings"
-	"time"
 
 	libp2ppubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -40,7 +39,7 @@ func (t *executionPayloadTracer) arrived(msg *libp2ppubsub.Message, firstSeen bo
 	if !strings.HasSuffix(topic, executionPayloadTopicSuffix) {
 		return
 	}
-	logExecutionPayloadArrival(t.log, time.Now(), "cl", msg.GetData(),
+	logExecutionPayloadArrival(t.log, directionCL, msg.GetData(),
 		logger.WithString("source", entities.SourceLibP2P.String()),
 		logger.WithTopic(topic),
 		logger.WithPeerID(msg.ReceivedFrom),

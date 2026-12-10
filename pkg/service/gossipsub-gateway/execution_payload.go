@@ -14,6 +14,11 @@ import (
 	"github.com/getoptimum/optimum-gateway/pkg/utils"
 )
 
+const (
+	directionCL     = "cl"
+	directionMumP2P = "mump2p"
+)
+
 // noteExecutionPayloadSkipped counts an envelope that was not published.
 // direction is the side the publish would have gone to.
 func noteExecutionPayloadSkipped(l logger.AppLogger, msg []byte, direction string) {
@@ -34,9 +39,9 @@ func executionPayloadHash(msg []byte) string {
 // logExecutionPayloadArrival records one observation of an envelope. Every
 // copy is logged, including the one that loses the race, so a same-hub
 // libp2p versus mump2p delta exists for every slot.
-func logExecutionPayloadArrival(l logger.AppLogger, receivedAt time.Time, direction string, msg []byte, fields ...logger.Field) {
+func logExecutionPayloadArrival(l logger.AppLogger, direction string, msg []byte, fields ...logger.Field) {
 	l.Info("execution_payload arrived", append([]logger.Field{
-		logger.WithInt64("received_at_ms", receivedAt.UnixMilli()),
+		logger.WithInt64("received_at_ms", time.Now().UnixMilli()),
 		logger.WithString("direction", direction),
 		logger.WithString("payload_hash", executionPayloadHash(msg)),
 		logger.WithInt("size", len(msg)),
@@ -52,7 +57,7 @@ func (s *Service) logMumP2PExecutionPayloadArrival(msg *commonentities.P2PMessag
 	if len(msg.Message) > consensus.MaxCompressedGossipSize() {
 		return
 	}
-	logExecutionPayloadArrival(s.log, time.Now(), "mump2p", msg.Message,
+	logExecutionPayloadArrival(s.log, directionMumP2P, msg.Message,
 		logger.WithString("source", entities.SourceMumP2P.String()),
 		logger.WithTopic(msg.Topic),
 		logger.WithString("message_id", msg.MessageID),
@@ -65,7 +70,7 @@ func (s *Service) logMumP2PExecutionPayloadArrival(msg *commonentities.P2PMessag
 // consulted, matching beacon blocks.
 func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CLMessage) {
 	if len(msg.Message) > consensus.MaxCompressedGossipSize() {
-		noteExecutionPayloadSkipped(l, msg.Message, "mump2p")
+		noteExecutionPayloadSkipped(l, msg.Message, directionMumP2P)
 		return
 	}
 	// The arrival is logged by executionPayloadTracer. Only the first copy is
@@ -73,38 +78,24 @@ func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CL
 	if s.isDuplicateMessage(msg.Message) {
 		return
 	}
-	telemetry.ObserveExecutionPayload("cl", len(msg.Message))
+	telemetry.ObserveExecutionPayload(directionCL, len(msg.Message))
 	if s.nodeMumP2P == nil {
 		return
 	}
-	if err := s.nodeMumP2P.PublishMessage(s.ctx, msg.Topic, msg.Message); err != nil {
-		telemetry.IncreaseBadMessagesToMum()
-		l.Error("failed to publish execution payload to mump2p node", err)
-		return
-	}
-	telemetry.MumP2PTotalMessagesInc(msg.Topic)
-	s.statSendMum.Upsert(msg.Topic, func(curVal int) int {
-		return curVal + 1
-	}, 1)
+	s.publishToMum(l, msg.Topic, msg.Message, 0)
 }
 
 func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage) {
 	if len(msg.Message) > consensus.MaxCompressedGossipSize() {
 		// Propagation off would not have forwarded it, so it is not a skip.
 		if !s.propagationDisabled(l) {
-			noteExecutionPayloadSkipped(l, msg.Message, "cl")
+			noteExecutionPayloadSkipped(l, msg.Message, directionCL)
 		}
 		return
 	}
 	// The arrival was logged at receive, before the queue. This counts the first copy.
-	telemetry.ObserveExecutionPayload("mump2p", len(msg.Message))
-	if s.propagationDisabled(l) {
-		return
-	}
-	if !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicExecutionPayload, 0, msg.Message) {
-		return
-	}
-	if err := s.publishToCLTopic(msg.Message, msg.Topic, true); err != nil {
+	telemetry.ObserveExecutionPayload(directionMumP2P, len(msg.Message))
+	if err := s.forwardToCL(l, topics.TopicExecutionPayload, msg.Topic, msg.Message, 0, true); err != nil {
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish execution payload to CL", err)
 	}

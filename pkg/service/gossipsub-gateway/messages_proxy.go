@@ -93,7 +93,7 @@ func (s *Service) PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome
 	if s.nodeMumP2P != nil {
 		s.publishToMum(l, topic, data, slot)
 	}
-	if err := s.forwardBeaconBlockToCL(l, topic, data, slot, false); err != nil {
+	if err := s.forwardToCL(l, topics.TopicBeaconBlock, topic, data, slot, false); err != nil {
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish streamed block to CL", err)
 	}
@@ -170,16 +170,16 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 }
 
 func (s *Service) processMumP2PBeaconBlock(l logger.AppLogger, msg *commonentities.P2PMessage, slot uint64) {
-	if err := s.forwardBeaconBlockToCL(l, msg.Topic, msg.Message, slot, true); err != nil {
+	if err := s.forwardToCL(l, topics.TopicBeaconBlock, msg.Topic, msg.Message, slot, true); err != nil {
 		telemetry.IncParseSSZError(msg.Topic, entities.SourceMumP2P)
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish message to CL", err)
 	}
 }
 
-// forwardBeaconBlockToCL publishes a block to the CL unless propagation is disabled or the router declines it.
-func (s *Service) forwardBeaconBlockToCL(l logger.AppLogger, topic string, data []byte, slot uint64, recordHealth bool) error {
-	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, data) {
+// forwardToCL publishes a message to the CL unless propagation is disabled or the router declines it.
+func (s *Service) forwardToCL(l logger.AppLogger, kind topics.TopicKind, topic string, data []byte, slot uint64, recordHealth bool) error {
+	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(kind, slot, data) {
 		return nil
 	}
 	return s.publishToCLTopic(data, topic, recordHealth)

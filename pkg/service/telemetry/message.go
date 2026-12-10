@@ -51,7 +51,7 @@ func initMessageSizeMetrics() {
 		"execution_payload_size_bytes",
 		subsystem,
 		"Size of received execution payloads in bytes",
-		prometheus.ExponentialBuckets(64, 2, 16),
+		prometheus.ExponentialBuckets(64, 2, 19), // 64 B .. 16 MiB
 	)
 }
 
