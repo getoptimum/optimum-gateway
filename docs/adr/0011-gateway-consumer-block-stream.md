@@ -5,6 +5,7 @@ Amended 2026-09-08: gRPC keepalive enforcement and connection-age visibility.
 Amended 2026-09-08: in-band liveness heartbeat frame.  
 Amended 2026-09-08: bidirectional `Subscribe` for in-band token refresh, and mid-stream re-authentication.  
 Amended 2026-11-30: gRPC write path for internal pushers; re-auth modes removed.  
+Amended 2026-12-08: block push moves to its own loopback listener; consumer listener receive limit 64 KiB.  
 **Date:** 2026-08-05  
 
 ## Context
@@ -102,7 +103,7 @@ Consumers present a JWT minted by `auth.getoptimum.io` for a new audience
 | `OPT_STREAM_ADDR` / `stream_addr`                           | `127.0.0.1:9600` | WebSocket/HTTP listener.                                        |
 | `OPT_STREAM_GRPC_ADDR` / `stream_grpc_addr`                 | `127.0.0.1:9601` | gRPC listener.                                                  |
 | `OPT_STREAM_REQUIRE_AUTH` / `stream_require_auth`           | `true`           | Verify consumer JWTs; `false` only for local dev.               |
-| `OPT_STREAM_MAX_CONNS` / `stream_max_conns`                 | `256`            | Global connection cap.                                          |
+| `OPT_STREAM_MAX_CONNS` / `stream_max_conns`                 | `256`            | Connection cap shared by WS and public gRPC; push has its own.  |
 | `OPT_STREAM_MAX_CONNS_PER_SUB` / `stream_max_conns_per_sub` | `8`              | Per-subject connection cap.                                     |
 | `OPT_STREAM_BUFFER_SIZE` / `stream_buffer_size`             | `64`             | Per-connection ring buffer depth (drop-on-overflow).            |
 
@@ -324,6 +325,37 @@ has no effect. Any failed re-verification or rejected refresh ends the stream
 (gRPC `Unauthenticated`, WebSocket `1008`). Consumers that never refresh are
 cut at the first re-verification after their token expires.
 
+### Separate push listener (amended 2026-12-08)
+
+**This replaces the 2026-11-30 gating rule that required a loopback
+`stream_grpc_addr`.** Push is served only on its own listener,
+`stream_publish_grpc_addr` (`OPT_STREAM_PUBLISH_GRPC_ADDR`, default
+`127.0.0.1:9602`), a second gRPC server for the same `Subscribe` RPC. The
+address must be a loopback IP literal with a non-zero port and must differ from
+`stream_addr` and `stream_grpc_addr`. It is opened only when
+`stream_publish_enable` is on, and it has the same authentication, heartbeat and
+re-auth. Its connection limiter is separate (same caps) so public consumers
+cannot fill its slots; WS and public gRPC share one limiter. The push limiter
+leaves the process-wide oldest-connection gauge to the public one.
+
+The public `stream_grpc_addr` never publishes: a block there publishes nothing,
+counts `denied` and ends the stream with `PermissionDenied`. A message over
+64 KiB is rejected by gRPC first (`ResourceExhausted`, nothing counted), and a
+block whose current token no longer verifies ends with `Unauthenticated`
+(counted `denied`). It accepts client
+messages up to 64 KiB, with publish on or off, so a read-token holder can no
+longer make the gateway buffer a message of about 11.7 MiB per stream. The push
+listener keeps the receive limit of the largest compressed gossip block plus
+64 KiB.
+
+**Why.** gRPC decodes the full message before the push check runs, so the
+receive limit is the only bound, and one listener cannot be both small for
+readers and large for pushers. The loopback rule did not help either: an
+on-box TLS terminator that proxies public consumers to the loopback consumer
+port reaches the same listener. A separate listener keeps the large limit off
+every port that public consumers can reach, provided the proxy never forwards
+to the push port.
+
 ## Architecture
 
 ```mermaid
@@ -336,8 +368,11 @@ flowchart LR
   DEC -.non-blocking emit.-> HUB[(StreamHub<br/>bounded ring per sub)]
   HUB --> WS[WebSocket server<br/>OPT_STREAM_ADDR]
   HUB --> GRPC[gRPC server<br/>OPT_STREAM_GRPC_ADDR]
+  HUB --> PUSH[gRPC push server<br/>OPT_STREAM_PUBLISH_GRPC_ADDR]
+  PUSHER[internal pusher] --> PUSH
   WS --> AUTH{JWKS verify<br/>aud=stream}
   GRPC --> AUTH
+  PUSH --> AUTH
   AUTH --> C1[consumer]
   AUTH --> C2[consumer]
 ```

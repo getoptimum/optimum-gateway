@@ -40,14 +40,16 @@ telemetry_port: 48123
 # stream_addr: 127.0.0.1:9600              # default: 127.0.0.1:9600 — WebSocket listener (own port, off /metrics)
 # stream_grpc_addr: 127.0.0.1:9601         # default: 127.0.0.1:9601 — gRPC listener
 # stream_require_auth: true                # default: true — verify consumer JWTs; false = loopback dev only
-# stream_max_conns: 256                    # default: 256 — global connection cap
+# stream_max_conns: 256                    # default: 256 — connection cap shared by WS and public gRPC; the push listener has its own
 # stream_max_conns_per_sub: 8              # default: 8 — per-consumer-key connection cap
 # stream_buffer_size: 64                   # default: 64 — per-connection ring buffer (drop-on-overflow)
 # stream_heartbeat_interval_sec: 20        # default: 20 — in-band liveness frame; 0 disables, and a quiet feed then reads as a stalled one
 # stream_keepalive_min_time_sec: 20        # default: 20 — shortest accepted client ping interval; faster pings get GOAWAY too_many_pings
 # stream_reauth_interval_sec: 60           # default: 60 — how often the last accepted token is re-verified; a failure ends the stream
 # stream_publish_enable: false             # default: false (env OPT_STREAM_PUBLISH_ENABLE) — let a consumer push blocks over gRPC (WebSocket stays read-only)
-#                                          # Requires: stream_enable: true, stream_require_auth: true, a loopback IP stream_grpc_addr (e.g. 127.0.0.1), stream_only: false
+#                                          # Requires: stream_enable: true, stream_require_auth: true, a loopback IP stream_publish_grpc_addr that differs from stream_addr and stream_grpc_addr, stream_only: false
+# stream_publish_grpc_addr: 127.0.0.1:9602 # default: 127.0.0.1:9602 (env OPT_STREAM_PUBLISH_GRPC_ADDR) — loopback gRPC push listener, started only when stream_publish_enable
+#                                          # The public stream_grpc_addr never publishes and accepts client messages up to 64 KiB
 
 # ─── Bootstrap ────────────────────────────────────────────────────────────────
 # remote_bootstrap_url: bootstrap.getoptimum.io
