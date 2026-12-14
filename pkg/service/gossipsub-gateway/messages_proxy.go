@@ -30,6 +30,8 @@ func (s *Service) handleMessagesFromCL() {
 		switch {
 		case meta.IsBeaconBlock():
 			s.processCLBeaconBlock(l, msg)
+		case meta.IsExecutionPayload():
+			s.processCLExecutionPayload(l, msg)
 		case meta.IsAttestation():
 			s.processCLAttestation(l, msg, meta)
 		}
@@ -91,7 +93,7 @@ func (s *Service) PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome
 	if s.nodeMumP2P != nil {
 		s.publishToMum(l, topic, data, slot)
 	}
-	if err := s.forwardBeaconBlockToCL(l, topic, data, slot, false); err != nil {
+	if err := s.forwardToCL(l, topics.TopicBeaconBlock, topic, data, slot, false); err != nil {
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish streamed block to CL", err)
 	}
@@ -160,22 +162,24 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 	switch {
 	case meta.IsBeaconBlock():
 		s.processMumP2PBeaconBlock(l, msg, slot)
+	case meta.IsExecutionPayload():
+		s.processMumP2PExecutionPayload(l, msg)
 	case msg.Topic == mumP2PAggregatedMessagesTopic:
 		s.handleAggregatedMessages(l, msg)
 	}
 }
 
 func (s *Service) processMumP2PBeaconBlock(l logger.AppLogger, msg *commonentities.P2PMessage, slot uint64) {
-	if err := s.forwardBeaconBlockToCL(l, msg.Topic, msg.Message, slot, true); err != nil {
+	if err := s.forwardToCL(l, topics.TopicBeaconBlock, msg.Topic, msg.Message, slot, true); err != nil {
 		telemetry.IncParseSSZError(msg.Topic, entities.SourceMumP2P)
 		telemetry.IncreaseBadMessagesToCL()
 		l.Error("failed to publish message to CL", err)
 	}
 }
 
-// forwardBeaconBlockToCL publishes a block to the CL unless propagation is disabled or the router declines it.
-func (s *Service) forwardBeaconBlockToCL(l logger.AppLogger, topic string, data []byte, slot uint64, recordHealth bool) error {
-	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(topics.TopicBeaconBlock, slot, data) {
+// forwardToCL publishes a message to the CL unless propagation is disabled or the router declines it.
+func (s *Service) forwardToCL(l logger.AppLogger, kind topics.TopicKind, topic string, data []byte, slot uint64, recordHealth bool) error {
+	if s.propagationDisabled(l) || !s.srvMsgRouter.ShouldForwardMessageToCLP2P(kind, slot, data) {
 		return nil
 	}
 	return s.publishToCLTopic(data, topic, recordHealth)
@@ -217,10 +221,5 @@ func (s *Service) publishToCLTopic(data []byte, topic string, recordHealth bool)
 // we do not need strong cryptographic hash here, just a fast and unique identifier
 // hash is used in time ~1-2minute, so no collisions are expected
 func (s *Service) isDuplicateMessage(message []byte) bool {
-	hash := commonhash.XXHash(message)
-	if _, exists := s.messagesMap.Get(hash); exists {
-		return true
-	}
-	s.messagesMap.Put(hash, struct{}{})
-	return false
+	return !s.messagesMap.PutIfNotExists(commonhash.XXHash(message), struct{}{})
 }
