@@ -1,37 +1,52 @@
 # Optimum Gateway - Version History & Changelog
 
-**Latest Release:** [v2.0.1](./versions/v2.0.1/release_notes.md)  
-**Latest Docs:** [v2.0.1 Documentation](./versions/v2.0.1/index.md)
+**Latest Release:** [v2.0.2](./versions/v2.0.2/release_notes.md) *(Hoodi only — Glamsterdam)*  
+**Latest Docs:** [v2.0.2 Documentation](./versions/v2.0.2/index.md)
 
 ## Supported Versions
 
-| Version | Status    | Docker Image                |
-| ------- | --------- | --------------------------- |
-| v2.0.1  | CURRENT   | `getoptimum/gateway:v2.0.1` |
-| v1.3.6  | supported | `getoptimum/gateway:v1.3.6` |
-| v1.3.5  | supported | `getoptimum/gateway:v1.3.5` |
+| Version | Status                     | Docker Image                |
+| ------- | -------------------------- | --------------------------- |
+| v2.0.2  | CURRENT (Hoodi only)       | `getoptimum/gateway:v2.0.2` |
+| v2.0.1  | supported (Hoodi only)     | `getoptimum/gateway:v2.0.1` |
+| v1.3.6  | supported (Mainnet only)   | `getoptimum/gateway:v1.3.6` |
 
-## v2.0.1 (Current)
+## v2.0.2 (Current — Hoodi only)
+
+**Docker Image:** `getoptimum/gateway:v2.0.2`
+
+v2.0.2 is the current release for **Hoodi only**, preparing the Hoodi cluster for the **Glamsterdam (Gloas) hard fork** by adding `execution_payload` topic bridging on top of mump2p v2. Because Glamsterdam is live on Hoodi only, v2.0.2 targets Hoodi (`optimum_ethereum_hoodi_v0_2`) only; **Mainnet operators should continue running [v1.3.6](./versions/v1.3.6/release_notes.md)** (`optimum_ethereum_mainnet_v0_1`). v2.0.1 (Hoodi) and v1.3.6 (Mainnet) stay supported. **v1.3.5 is now unsupported** and its docs have been removed.
+
+### Highlights
+
+* **Hoodi Glamsterdam (Gloas) hard fork — `execution_payload` topic bridging.** Bridges the Gloas `execution_payload` GossipSub topic between CL clients and the mump2p mesh with no configuration changes required. Envelopes exceeding the consensus gossip size budget are safely skipped.
+* **Hoodi only (`optimum_ethereum_hoodi_v0_2`).** Built for the Hoodi Glamsterdam hard fork. If upgrading from v1.x on Hoodi, also update `gateway_cluster_id` (`OPT_GATEWAY_CLUSTER_ID`) from `optimum_ethereum_hoodi_v0_1` to `optimum_ethereum_hoodi_v0_2` (no new API key or re-enrollment needed). Mainnet stays on v1.3.6.
+* **Execution payload telemetry.** Adds `mump2p_gateway_execution_payload_received_total`, `mump2p_gateway_execution_payload_skipped_total`, and `mump2p_gateway_execution_payload_size_bytes` on `/metrics`.
+* **Carries forward v2.0.1.** Includes the mump2p v2 protocol, Kubernetes `/dev/shm` `Memory` `emptyDir` requirement (Helm chart `0.5.0+`), Docker `--shm-size=1g` recommendation, `allow_non_direct_cl_peers`, and mump2p v2 / SHM telemetry.
+
+[Full release notes](./versions/v2.0.2/release_notes.md) · [Documentation](./versions/v2.0.2/index.md)
+
+## v2.0.1 (Supported — Hoodi only)
 
 **Docker Image:** `getoptimum/gateway:v2.0.1`
 
-v2.0.1 is the current release. **On Hoodi, this is a hard release**: the Hoodi cluster ID changes from `optimum_ethereum_hoodi_v0_1` to **`optimum_ethereum_hoodi_v0_2`**, so Hoodi operators must update both the image and `gateway_cluster_id` (`OPT_GATEWAY_CLUSTER_ID`) together. Existing Hoodi API keys and enrolled credentials work without re-issuance. Mainnet cluster ID is unchanged. v1.3.6 and v1.3.5 stay supported. v1.3.4 is now unsupported and its docs have been removed.
+v2.0.1 stays supported for **Hoodi only**. **On Hoodi, this was a hard release**: the Hoodi cluster ID changed from `optimum_ethereum_hoodi_v0_1` to **`optimum_ethereum_hoodi_v0_2`**, so Hoodi operators upgrading from v1.x must update both the image and `gateway_cluster_id` (`OPT_GATEWAY_CLUSTER_ID`) together. Existing Hoodi API keys and enrolled credentials work without re-issuance. Upgrade to [v2.0.2](./versions/v2.0.2/release_notes.md) for Hoodi Glamsterdam `execution_payload` bridging.
 
 ### Highlights
 
 * **mump2p v2 protocol.** Upgrades the mesh protocol to mump2p v2 for improved stability and reliability.
-* **Hard release for Hoodi (`optimum_ethereum_hoodi_v0_2`).** Update `gateway_cluster_id` / `OPT_GATEWAY_CLUSTER_ID` from `optimum_ethereum_hoodi_v0_1` to `optimum_ethereum_hoodi_v0_2` when upgrading to v2.0.1. No new API key or re-enrollment is needed.
+* **Hard release for Hoodi (`optimum_ethereum_hoodi_v0_2`).** Update `gateway_cluster_id` / `OPT_GATEWAY_CLUSTER_ID` from `optimum_ethereum_hoodi_v0_1` to `optimum_ethereum_hoodi_v0_2` when upgrading from v1.x. No new API key or re-enrollment is needed.
 * **Shared memory (`/dev/shm`) on Kubernetes.** The v2.0.1 container requires a `Memory` `emptyDir` mounted at `/dev/shm` (recommended `sizeLimit: 1Gi`) on Kubernetes. The official Helm chart (`0.5.0+`) mounts this by default (`rlncServer.enabled: true`, `rlncServer.shmSizeLimit: 1Gi`). Custom Kubernetes manifests or older charts must add this mount before upgrading. On Docker, passing `--shm-size=1g` is recommended.
 * **Optional `allow_non_direct_cl_peers` flag (`OPT_ALLOW_NON_DIRECT_CL_PEERS`, default `false`).** Keeps `direct_cl_peers` auto-reconnect while disabling its connect-time peer-ID allowlist.
 * **Expanded mump2p v2 telemetry.** Exposes mump2p v2 protocol (`mump2p_rlnc_*`, `mump2p_chunks_published_total`, `mump2p_config_info`, `mump2p_node_up_info`) and shared-memory (`mump2p_shm_*`) Prometheus metrics on `/metrics`.
 
 [Full release notes](./versions/v2.0.1/release_notes.md) · [Documentation](./versions/v2.0.1/index.md)
 
-## v1.3.6 (Supported)
+## v1.3.6 (Supported — Mainnet only)
 
 **Docker Image:** `getoptimum/gateway:v1.3.6`
 
-v1.3.6 stays supported. A gateway already reachable on `33213` needs no configuration change. v1.3.5 stays supported.
+v1.3.6 is the supported release for **Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 on v2.0.1 and Glamsterdam on **[v2.0.2](./versions/v2.0.2/release_notes.md)**. A Mainnet gateway already reachable on `33213` needs no configuration change.
 
 ### Highlights
 
@@ -41,25 +56,13 @@ v1.3.6 stays supported. A gateway already reachable on `33213` needs no configur
 
 [Full release notes](./versions/v1.3.6/release_notes.md) · [Documentation](./versions/v1.3.6/index.md)
 
-## v1.3.5 (Supported)
+## v1.3.5 (Unsupported)
 
-**Docker Image:** `getoptimum/gateway:v1.3.5`
-
-v1.3.5 stays supported. No partner configuration change.
-
-### Highlights
-
-* **HTML-parser denial of service ([CVE-2026-78661](https://www.cve.org/CVERecord?id=CVE-2026-78661)).** The image is built with `golang.org/x/net` v0.62.0. v1.3.4 carries v0.60.0. The gateway does not parse HTML; the bump clears the advisory from the image.
-* **Oversized consensus requests are rejected before they are allocated ([GHSA-q3pr-7m34-94pc](https://github.com/getoptimum/optimum-gateway/security/advisories/GHSA-q3pr-7m34-94pc)).** Each request/response type is capped at its own SSZ size (8 bytes for ping and goodbye, 16 to 25 for metadata, 84 or 92 for status), and an idle inbound exchange is closed after 10 seconds.
-* **Consensus clients stop asking the gateway for data columns.** `metadata/3` advertises custody group count 4, and `status/2` sets `earliest_available_slot` to 2^53−1. `status/1` stays an echo. PeerDAS clients that honor the field keep the peer and skip column requests.
-* **Ping and metadata both use sequence number 1.** v1.3.4 echoed the requester on ping and advertised sequence number 0. A peer listed in `direct_cl_peers` keeps its address after a disconnect.
-* **CL disconnect telemetry.** `mump2p_gateway_cl_peer_disconnected_by_client_total{peer_client}` and `mump2p_gateway_cl_peer_goodbye_total{peer_client,reason}`.
-
-[Full release notes](./versions/v1.3.5/release_notes.md) · [Documentation](./versions/v1.3.5/index.md)
+**v1.3.5 is unsupported.** Docs for this release have been removed. Upgrade to **[v2.0.2](./versions/v2.0.2/release_notes.md)** (`getoptimum/gateway:v2.0.2`) on Hoodi or **[v1.3.6](./versions/v1.3.6/release_notes.md)** (`getoptimum/gateway:v1.3.6`) on Mainnet.
 
 ## v1.3.4 (Unsupported)
 
-**v1.3.4 is unsupported.** Docs for this release have been removed. Upgrade to **[v2.0.1](./versions/v2.0.1/release_notes.md)** (`getoptimum/gateway:v2.0.1`) or **[v1.3.6](./versions/v1.3.6/release_notes.md)** (`getoptimum/gateway:v1.3.6`).
+**v1.3.4 is unsupported.** Docs for this release have been removed. Upgrade to **[v2.0.2](./versions/v2.0.2/release_notes.md)** (`getoptimum/gateway:v2.0.2`) on Hoodi or **[v1.3.6](./versions/v1.3.6/release_notes.md)** (`getoptimum/gateway:v1.3.6`) on Mainnet.
 
 ## v1.3.3 (Unsupported)
 
@@ -91,10 +94,11 @@ v1.3.5 stays supported. No partner configuration change.
 
 ## Important: Deprecated Versions
 
-**The following versions are deprecated and no longer supported. Upgrade to v2.0.1 (or v1.3.6). v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities.**
+**The following versions are deprecated and no longer supported. Upgrade to v2.0.2 on Hoodi or v1.3.6 on Mainnet. v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities.**
 
 | Version     | Status     |
 | ----------- | ---------- |
+| v1.3.5      | DEPRECATED |
 | v1.3.4      | DEPRECATED |
 | v1.3.3      | DEPRECATED |
 | v1.3.2      | DEPRECATED |
@@ -118,14 +122,11 @@ v1.3.5 stays supported. No partner configuration change.
 
 ### Required Action
 
-Move to the current release. `docker restart` alone keeps the old image, so
-recreate the container. On **Hoodi**, also update `gateway_cluster_id` in
-`config/app_conf.yml` (or `OPT_GATEWAY_CLUSTER_ID`) from
-`optimum_ethereum_hoodi_v0_1` to `optimum_ethereum_hoodi_v0_2`.
+Move to the current release for your network (`v2.0.2` on **Hoodi**, `v1.3.6` on **Mainnet**). `docker restart` alone keeps the old image, so recreate the container. On **Hoodi** when upgrading from v1.x, also update `gateway_cluster_id` in `config/app_conf.yml` (or `OPT_GATEWAY_CLUSTER_ID`) from `optimum_ethereum_hoodi_v0_1` to `optimum_ethereum_hoodi_v0_2`.
 
 ```bash
 export OPT_API_KEY=ogw_live_xxx
-docker pull getoptimum/gateway:v2.0.1
+docker pull getoptimum/gateway:v2.0.2   # Hoodi (use v1.3.6 for Mainnet)
 docker rm -f optimum-gateway
 docker run --name optimum-gateway --rm \
   --shm-size=1g \
@@ -136,11 +137,11 @@ docker run --name optimum-gateway --rm \
   -v $(pwd)/config:/app/config \
   -v $(pwd)/data/libp2p:/tmp/libp2p \
   -v $(pwd)/data/mump2p:/tmp/mump2p \
-  getoptimum/gateway:v2.0.1 \
+  getoptimum/gateway:v2.0.2 \
   -config=/app/config/app_conf.yml
 ```
 
-If you run with `--network host`, add it to this command, drop the `-p` flags and add `-e OPT_TELEMETRY_ADDR=127.0.0.1`. On Kubernetes, ensure `/dev/shm` is mounted as a `Memory` `emptyDir` volume (enabled by default in Helm chart `0.5.0+`; see [Kubernetes (Helm)](./versions/v2.0.1/05_kubernetes.md#shared-memory)).
+If you run with `--network host`, add it to this command, drop the `-p` flags and add `-e OPT_TELEMETRY_ADDR=127.0.0.1`. On Kubernetes (Hoodi v2.0.x), ensure `/dev/shm` is mounted as a `Memory` `emptyDir` volume (enabled by default in Helm chart `0.5.0+`; see [Kubernetes (Helm)](./versions/v2.0.2/05_kubernetes.md#shared-memory)).
 
 ## Support
 

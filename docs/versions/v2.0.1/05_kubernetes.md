@@ -16,16 +16,16 @@ any file you commit.
 | | example |
 |---|---|
 | join key | `ojk_live_…` |
-| cluster ID | `optimum_ethereum_mainnet_v0_1` |
+| cluster ID | `optimum_ethereum_hoodi_v0_2` |
 | image digest | `sha256:943f6bd4df92…` |
 
 The join key is one org-wide enrollment key for your whole fleet. You generate
 it yourself in the Partner Console, with a cluster scope that includes your
 cluster ID: see [Mint a join key](./07_gateway_self_enrollment.md#mint-a-join-key).
-With chart 0.5.0 or later, run gateway v2.0.1 (see [Requirements](#requirements)).
-**On Hoodi, v2.0.1 is a hard release**: set `gateway.clusterId` to
-`optimum_ethereum_hoodi_v0_2` (Mainnet stays `optimum_ethereum_mainnet_v0_1`).
-v1.3.4 and earlier are unsupported.
+With chart 0.5.0 or later, run gateway v2.0.1 on **Hoodi only** (see [Requirements](#requirements)).
+Set `gateway.clusterId` to `optimum_ethereum_hoodi_v0_2`.
+Mainnet installs use [v1.3.6](../v1.3.6/05_kubernetes.md) (`optimum_ethereum_mainnet_v0_1`).
+v1.3.5 and earlier are unsupported.
 Have a per-gateway API key (`ogw_live_…`) instead? See [Legacy API key](#legacy-api-key).
 Ask Optimum for a **digest**, not a tag: a tag can be repointed, a digest cannot.
 
@@ -35,7 +35,7 @@ Ask Optimum for a **digest**, not a tag: a tag can be repointed, a digest cannot
 * Chart **0.5.0+** with gateway **v2.0.1**. Chart 0.5.0+ mounts the `/dev/shm`
   `Memory` `emptyDir` required by v2.0.1 (`rlncServer.enabled: true`,
   `rlncServer.shmSizeLimit: 1Gi`) and binds telemetry (`48123`) to node loopback.
-  v1.3.4 and earlier are unsupported.
+  v1.3.5 and earlier are unsupported.
 * **Shared memory (`/dev/shm`):** v2.0.1 requires a `Memory` `emptyDir` volume
   mounted at `/dev/shm` (recommended `sizeLimit: 1Gi`). See
   [Shared memory (`/dev/shm`)](#shared-memory) below if you are on an

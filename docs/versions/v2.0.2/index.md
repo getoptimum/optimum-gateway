@@ -1,8 +1,8 @@
 # Optimum Gateway - User Guide
 
-> **Current release:** v1.3.5 is the current release. v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities. v1.3.4 remains supported; upgrade it for [CVE-2026-78661](https://www.cve.org/CVERecord?id=CVE-2026-78661). No partner configuration change.
+> **Current release (Hoodi only — Glamsterdam hard fork):** v2.0.2 is the current release for **Hoodi only**, adding Gloas `execution_payload` topic bridging for the Hoodi Glamsterdam hard fork on top of mump2p v2 (`optimum_ethereum_hoodi_v0_2`). Because Glamsterdam is live on Hoodi only, **Mainnet operators should continue running [v1.3.6](../v1.3.6/index.md)**. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). v2.0.1 (Hoodi) and v1.3.6 (Mainnet) stay supported. v1.3.5 and earlier are unsupported.
 
-> **Release Notes:** [What's new in v1.3.5](./release_notes.md)
+> **Release Notes:** [What's new in v2.0.2](./release_notes.md)
 
 > **Security audit:** ProbeLab, 2026 - [Full report](https://cdn.probelab.io/media/documents/2026-08-ProbeLab-Security_Audit_Report_Optimum_Gateway.pdf)
 
@@ -15,7 +15,8 @@ The **Optimum Gateway** bridges your **Ethereum Consensus Layer (CL) client** wi
 * **Result**: Faster block and attestation propagation, reduced latency, improved validator rewards.
 * **Consumer block stream** (opt-in): expose decoded beacon blocks to your own consumers over WebSocket or gRPC, with production-grade support for long-running connections. See [Consumer Block Stream](06_block_stream.md).
 * **Gateway self-enrollment** (opt-in): fleet operators can use one org-wide join key (`ojk_`) instead of one API key per host. See [Gateway Self-Enrollment](07_gateway_self_enrollment.md).
-* **Beacon-block propagation over mump2p:** partner gateways propagate every slot's beacon block over the mump2p mesh, with no configuration required.
+* **Flexible mesh reachability** (opt-in): gateways behind a TCP load balancer can announce that external address (`agent_mump2p_announce_ip` / `agent_mump2p_announce_port`), and gateways with no inbound address can join outbound-only (`agent_mump2p_not_dialable`). See [Mesh address](02_configuration.md#mesh-address).
+* **Beacon-block & execution-payload propagation over mump2p:** partner gateways propagate every slot's `beacon_block` (and, on Hoodi Glamsterdam / Gloas, `execution_payload`) over the mump2p mesh, with no configuration required.
 
 ## Architecture
 
@@ -76,7 +77,7 @@ The **Optimum Gateway** bridges your **Ethereum Consensus Layer (CL) client** wi
   <text x="230" y="644" text-anchor="middle" font-family="Geist, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="500" fill="currentColor" fill-opacity="0.6">API key issuance</text>
 </svg>
 
-* The Gateway subscribes to ETH CL topics (beacon_block + all 64 attestation subnets) and forwards messages to the Optimum mump2p network.
+* The Gateway subscribes to ETH CL topics (`beacon_block`, `execution_payload` on Glamsterdam/Gloas, and all 64 attestation subnets) and forwards messages to the Optimum mump2p network.
 * **Peer discovery and fork digest** are handled automatically. The gateway connects to the Optimum network on startup.
 * **Identity, chain, and validator scope** come from your credential — an **API key** (`ogw_`, default) or a **join key** (`ojk_`, fleet self-enrollment). There is no per-network YAML to edit.
 * **Config:** See [Quick Start](01_quick_start.md) and [Configuration](02_configuration.md).
