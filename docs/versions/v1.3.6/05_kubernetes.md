@@ -22,7 +22,10 @@ any file you commit.
 The join key is one org-wide enrollment key for your whole fleet. You generate
 it yourself in the Partner Console, with a cluster scope that includes your
 cluster ID: see [Mint a join key](./07_gateway_self_enrollment.md#mint-a-join-key).
-With chart 0.5.0 or later, run gateway v1.3.6 (see [Requirements](#requirements)).
+With chart 0.5.0 or later, run gateway v1.3.6 on **Mainnet** (see
+[Requirements](#requirements)). **v1.3.6 is for Mainnet only**
+(`optimum_ethereum_mainnet_v0_1`); for **Hoodi**, use
+[v2.0.2](../v2.0.2/05_kubernetes.md) (`optimum_ethereum_hoodi_v0_2`).
 v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities.
 Have a per-gateway API key (`ogw_live_…`) instead? See [Legacy API key](#legacy-api-key).
 Ask Optimum for a **digest**, not a tag: a tag can be repointed, a digest cannot.

@@ -1,6 +1,6 @@
 # Optimum Gateway - User Guide
 
-> **Current release:** v1.3.6 is the current release. A gateway already reachable on `33213` needs no configuration change. v1.3.5 stays supported. v1.3.4 stays supported; upgrade it for [CVE-2026-78661](https://www.cve.org/CVERecord?id=CVE-2026-78661). v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities.
+> **Mainnet only:** v1.3.6 is the supported release for **Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 (`v2.0.1` hard release) and Glamsterdam ([v2.0.2](../v2.0.2/index.md), Hoodi only) — Hoodi operators must use **v2.0.2**. A Mainnet gateway already reachable on `33213` needs no configuration change. v1.3.5 and earlier are unsupported.
 
 > **Release Notes:** [What's new in v1.3.6](./release_notes.md)
 

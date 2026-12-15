@@ -46,9 +46,11 @@ See [Gateway Self-Enrollment](07_gateway_self_enrollment.md) for minting, storag
 
 Both tokens are ES256-signed and valid for 6 hours; the gateway refreshes them well before expiry. Peers verify each other's handshake token locally against Optimum's published JWKS, with no per-connection callback to the auth service. If your API key or enrolled credential is revoked or suspended, refresh stops and the gateway loses access at the next token expiry.
 
-## Networks (Hoodi / Mainnet)
+## Networks (Mainnet only)
 
-The network is selected by your **credential**, not by config. A Hoodi API key or join key runs Hoodi; a Mainnet one runs Mainnet. Set the matching `gateway_cluster_id` you were assigned during onboarding (Hoodi partners use `optimum_ethereum_hoodi_v0_1`; Mainnet cluster ID is provided by Optimum during onboarding). To move a gateway to Mainnet, obtain a Mainnet credential from Optimum and set the assigned Mainnet `gateway_cluster_id`, then restart.
+> **v1.3.6 is for Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 (`v2.0.1`) and Glamsterdam ([v2.0.2](../v2.0.2/02_configuration.md), Hoodi only).
+
+The network is selected by your **credential**, not by config. A Mainnet API key or join key runs Mainnet. Set the Mainnet `gateway_cluster_id` you were assigned during onboarding (`optimum_ethereum_mainnet_v0_1`).
 
 Confirm the active network after start:
 

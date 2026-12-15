@@ -59,6 +59,8 @@ The gateway exchanges this key on startup at `auth.getoptimum.io/api/v1/auth/tok
 
 ## Installation
 
+> **Mainnet only:** v1.3.6 is for **Mainnet only** (`optimum_ethereum_mainnet_v0_1`). For **Hoodi**, use **[v2.0.2](../v2.0.2/01_quick_start.md)** (`optimum_ethereum_hoodi_v0_2`).
+
 ```sh
 docker pull getoptimum/gateway:v1.3.6
 ```
