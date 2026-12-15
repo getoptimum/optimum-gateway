@@ -1,6 +1,6 @@
 # Optimum Gateway - User Guide
 
-> **Current release:** v2.0.1 is the current release, upgrading the mesh to mump2p v2 for improved stability and reliability. **On Hoodi, this is a hard release**: update both the image and `gateway_cluster_id` to `optimum_ethereum_hoodi_v0_2`. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). v1.3.6 and v1.3.5 stay supported. v1.3.4 is unsupported.
+> **Supported (Hoodi only).** v2.0.1 stays supported for **Hoodi only** (`optimum_ethereum_hoodi_v0_2`). It upgraded the mesh to mump2p v2; on Hoodi that was a hard release, so `gateway_cluster_id` must be `optimum_ethereum_hoodi_v0_2`. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). Hoodi operators should move to [v2.0.2](../v2.0.2/index.md) for the Glamsterdam hard fork. **Mainnet operators should run [v1.3.6](../v1.3.6/index.md).** v1.3.5 and earlier are unsupported.
 
 > **Release Notes:** [What's new in v2.0.1](./release_notes.md)
 

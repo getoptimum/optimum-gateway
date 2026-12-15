@@ -1,6 +1,6 @@
 # v2.0.1
 
-> **Current release.** v2.0.1 is the current release. **On Hoodi, this is a hard release** because the Hoodi cluster ID changes from `optimum_ethereum_hoodi_v0_1` to **`optimum_ethereum_hoodi_v0_2`** — update both the image and `gateway_cluster_id` together. v1.3.6 and v1.3.5 stay supported. **v1.3.4 is now unsupported**. v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities.
+> **Supported release (Hoodi only).** v2.0.1 stays supported for **Hoodi only** (`optimum_ethereum_hoodi_v0_2`). **On Hoodi, this was a hard release** because the Hoodi cluster ID changed from `optimum_ethereum_hoodi_v0_1` to **`optimum_ethereum_hoodi_v0_2`** — update both the image and `gateway_cluster_id` together. Hoodi operators should move to **[v2.0.2](../v2.0.2/release_notes.md)** for the Glamsterdam hard fork. **Mainnet operators should run [v1.3.6](../v1.3.6/release_notes.md).** **v1.3.5 and earlier are unsupported** (v1.3.2 and v1.3.3 contained security vulnerabilities).
 
 ## Highlights
 
@@ -54,12 +54,13 @@ No firewall or CL peering changes are required. Keep `33212` private to your CL 
 
 ## Version Status
 
-| Version     | Status                   |
-| ----------- | ------------------------ |
-| v2.0.1      | **CURRENT**              |
-| v1.3.6      | supported                |
-| v1.3.5      | supported                |
-| v1.3.4      | DEPRECATED / unsupported |
+| Version     | Status                              |
+| ----------- | ----------------------------------- |
+| v2.0.2      | **CURRENT (Hoodi only)**            |
+| v2.0.1      | supported (Hoodi only)              |
+| v1.3.6      | **supported (Mainnet only)**        |
+| v1.3.5      | DEPRECATED / unsupported            |
+| v1.3.4      | DEPRECATED / unsupported            |
 | v1.3.3      | DEPRECATED / unsupported |
 | v1.3.2      | DEPRECATED / unsupported |
 | v1.3.1      | DEPRECATED / unsupported |
