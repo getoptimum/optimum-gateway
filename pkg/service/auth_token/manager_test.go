@@ -470,6 +470,9 @@ func TestVerifyStreamToken_OperatorBinding(t *testing.T) {
 	m, err := auth_token.New(t.Context(), logger.NewAppSLogger(logger.Debug), rig.AppCfg(t))
 	require.NoError(t, err)
 
+	_, err = m.Token(t.Context())
+	require.NoError(t, err)
+
 	gwOp := m.OperatorID()
 	require.NotEmpty(t, gwOp)
 
