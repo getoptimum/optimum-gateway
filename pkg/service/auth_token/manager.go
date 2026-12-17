@@ -403,6 +403,9 @@ func (m *Service) VerifyStreamToken(rawJWT string) (*jwks_verifier.Claims, error
 	if err != nil {
 		return nil, fmt.Errorf("auth_token: verify stream JWT: %w", err)
 	}
+	if gwOp := m.OperatorID(); gwOp != "" && claims.OperatorID != gwOp {
+		return nil, fmt.Errorf("auth_token: stream token operator_id %q does not match gateway operator %q", claims.OperatorID, gwOp)
+	}
 	return claims, nil
 }
 

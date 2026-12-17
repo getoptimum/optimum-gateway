@@ -464,3 +464,40 @@ func TestCanPublishStream(t *testing.T) {
 	}
 	require.False(t, auth_token.CanPublishStream(nil, chain.ChainHoodi))
 }
+
+func TestVerifyStreamToken_OperatorBinding(t *testing.T) {
+	rig := test_utils.NewAuthTestRig(t)
+	m, err := auth_token.New(t.Context(), logger.NewAppSLogger(logger.Debug), rig.AppCfg(t))
+	require.NoError(t, err)
+
+	_, err = m.Token(t.Context())
+	require.NoError(t, err)
+
+	gwOp := m.OperatorID()
+	require.NotEmpty(t, gwOp)
+
+	cases := map[string]struct {
+		tokenOp string
+		wantErr bool
+	}{
+		"matching operator_id":   {tokenOp: gwOp, wantErr: false},
+		"mismatched operator_id": {tokenOp: "foreign-operator", wantErr: true},
+		"missing operator_id":    {tokenOp: "", wantErr: true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			tok := rig.MustSignToken(t, rig.PrivateKey, func(c *jwks_verifier.Claims) {
+				c.Audience = jwt.ClaimStrings{jwks_verifier.AudStream}
+				c.OperatorID = tc.tokenOp
+			})
+
+			_, err := m.VerifyStreamToken(tok)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
