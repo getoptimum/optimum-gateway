@@ -212,3 +212,16 @@ func TestReverifySkipsCutWhenRefreshedDuringCheck(t *testing.T) {
 	require.False(t, c.reverify(), "the refreshed token gets the next tick")
 	require.False(t, c.reverify(), "the refreshed token verifies")
 }
+
+// TestPushConnLimiterDoesNotPublishOldestStart: the gauge is process-wide, so
+// the push limiter must not overwrite the public limiter's value.
+func TestPushConnLimiterDoesNotPublishOldestStart(t *testing.T) {
+	published := capturePublished(t)
+	l := NewPushConnLimiter(1, 1)
+
+	release, ok := l.acquire("sub-a")
+	require.True(t, ok)
+	release()
+
+	require.Empty(t, *published)
+}
