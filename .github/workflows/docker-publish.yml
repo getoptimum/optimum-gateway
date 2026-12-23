@@ -11,9 +11,12 @@ on:
     # hoodi-dev Ansible deploy.
     # development is still a trigger; remove it from branches below. It does
     # not move dev-latest or hoodi-dev.
+    # dev: SHA image only, for trials pinned by digest (the Turbo overlay on hoodi-dev).
+    # It does not move dev-latest, gitops or hoodi-dev, so main's rollouts are untouched.
     # v* tags: release image + gitops + prod VM Ansible. They do not move dev-latest.
     branches:
       - development
+      - dev
       - main
     tags:
       - v*
