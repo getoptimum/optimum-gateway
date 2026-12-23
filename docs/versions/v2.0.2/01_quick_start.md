@@ -59,8 +59,10 @@ The gateway exchanges this key on startup at `auth.getoptimum.io/api/v1/auth/tok
 
 ## Installation
 
+> **Hoodi only:** v2.0.2 targets **Hoodi only** (Glamsterdam hard fork, adding `execution_payload` bridging). For **Mainnet**, use **[v1.3.6](../v1.3.6/01_quick_start.md)**.
+
 ```sh
-docker pull getoptimum/gateway:v1.3.5
+docker pull getoptimum/gateway:v2.0.2
 ```
 
 ## Configuration
@@ -69,7 +71,7 @@ Create `config/app_conf.yml`:
 
 ```yaml
 log_level: info
-gateway_cluster_id: optimum_ethereum_hoodi_v0_1   # assigned by Optimum during onboarding
+gateway_cluster_id: optimum_ethereum_hoodi_v0_2   # assigned by Optimum during onboarding
 
 agent_lib_p2p_port: 33212
 agent_mump2p_port: 33213
@@ -79,7 +81,11 @@ identity_libp2p_dir: /tmp/libp2p
 identity_mump2p_dir: /tmp/mump2p
 ```
 
+> **Hoodi cluster ID in v2.0.2:** Hoodi uses `optimum_ethereum_hoodi_v0_2` (introduced as a hard cutover from `optimum_ethereum_hoodi_v0_1` in v2.0.1). Mainnet runs **v1.3.6** (`optimum_ethereum_mainnet_v0_1`).
+
 > **Set your API key via the environment, not YAML.** Pass it as `OPT_API_KEY` so it never lives in a config file or image layer. Your `gateway_id`, `chain`, and validator scope are all derived from this key — do not set them in YAML.
+
+> **Behind a load balancer or NAT?** If inbound `33213` arrives through a TCP load balancer, set `agent_mump2p_announce_ip` (and `agent_mump2p_announce_port` if the external port differs). If the host has no inbound mesh address at all, set `agent_mump2p_not_dialable: true`. See [Mesh address](02_configuration.md#mesh-address).
 
 ```sh
 export OPT_API_KEY=ogw_live_xxx
@@ -91,6 +97,7 @@ export OPT_API_KEY=ogw_live_xxx
 mkdir -p config data/libp2p data/mump2p
 
 docker run --name optimum-gateway --rm \
+  --shm-size=1g \
   -p 33212:33212/tcp \
   -p 33213:33213/tcp \
   -p 127.0.0.1:48123:48123/tcp \
@@ -98,11 +105,11 @@ docker run --name optimum-gateway --rm \
   -v $(pwd)/config:/app/config \
   -v $(pwd)/data/libp2p:/tmp/libp2p \
   -v $(pwd)/data/mump2p:/tmp/mump2p \
-  getoptimum/gateway:v1.3.5 \
+  getoptimum/gateway:v2.0.2 \
   -config=/app/config/app_conf.yml
 ```
 
-> Persist the identity volumes (`/tmp/libp2p`, `/tmp/mump2p`) across restarts — otherwise the gateway's peer ID changes on every run and your CL client config breaks.
+> Persist the identity volumes (`/tmp/libp2p`, `/tmp/mump2p`) across restarts — otherwise the gateway's peer ID changes on every run and your CL client config breaks. `--shm-size=1g` gives the v2.0.2 shared-memory lanes headroom beyond Docker's 64 MB default `/dev/shm`.
 
 ## Verify
 
@@ -116,7 +123,7 @@ curl http://localhost:48123/health
 {
   "status": "healthy",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
-  "version": "v1.3.5",
+  "version": "v2.0.2",
   "commit_hash": "a0b2bc1",
   "uptime_seconds": 1639,
   "checks": {
@@ -183,7 +190,7 @@ If you run many gateways, you do not need one API key per host. Mint a single or
 ## Next Steps
 
 * [Connecting your CL client](08_cl_clients.md) - Peer IDs, flags, and reconnects
-* [Configuration](02_configuration.md) - Ports, direct peers, advanced settings
+* [Configuration](02_configuration.md) - Ports, mesh address override / outbound-only, direct peers, advanced settings
 * [Gateway Self-Enrollment](07_gateway_self_enrollment.md) - Fleet rollout with a join key
 * [Consumer Block Stream](06_block_stream.md) - Opt-in WebSocket / gRPC feed of decoded blocks
 * [Troubleshooting](04_troubleshoot.md) - Gateway diagnosis and common issues

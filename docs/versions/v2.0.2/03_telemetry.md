@@ -20,7 +20,7 @@
 {
   "status": "healthy",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
-  "version": "v1.3.5",
+  "version": "v2.0.2",
   "commit_hash": "a0b2bc1",
   "uptime_seconds": 1639,
   "checks": {
@@ -29,7 +29,7 @@
     "last_block_age_sec": {"status": "ok", "value": 1},
     "mump2p_health": {"status": "ok"},
     "mump2p_peers": {"status": "ok", "value": 13},
-    "subscribed_topics": {"status": "ok", "value": 65}
+    "subscribed_topics": {"status": "ok", "value": 66}
   }
 }
 ```
@@ -71,11 +71,11 @@ Leave `stream_only` gateways out of the `cl_peers` alert. The gauge stays 0 ther
   "chain": "hoodi",
   "commit_hash": "a0b2bc1",
   "fork_digest": "c6ecb76c",
-  "gateway_cluster_id": "optimum_ethereum_hoodi_v0_1",
+  "gateway_cluster_id": "optimum_ethereum_hoodi_v0_2",
   "gateway_id": "optimum-dev-hoodi-kubernetes-validator-lighthouse",
   "paired_with": "partner",
   "remote_url": "bootstrap.getoptimum.io",
-  "version": "v1.3.5",
+  "version": "v2.0.2",
   "skip_messages_from_self": true,
   "peer_id": "12D3KooWNKZuPvVw5Sfnbq3nvyukxmhBBPZUXHeqzwcehmmwnKcR",
   "libp2p": {
@@ -88,35 +88,45 @@ Leave `stream_only` gateways out of the `cl_peers` alert. The gauge stays 0 ther
     "multiaddrs": ["/ip4/10.0.0.10/tcp/33212", "/ip4/203.0.113.7/tcp/33212"],
     "peer_ids": ["16Uiu2HAmDv5wLBz48dbi7atvUhcF7sefwQjwKLSrMPqLCYZceYCV"],
     "peers_per_topic": {
-      "/eth2/c6ecb76c/beacon_block/ssz_snappy": 1,
-      "/eth2/c6ecb76c/beacon_attestation_0/ssz_snappy": 1
+      "/eth2/5ad30129/beacon_block/ssz_snappy": 1,
+      "/eth2/5ad30129/execution_payload/ssz_snappy": 1,
+      "/eth2/5ad30129/beacon_attestation_0/ssz_snappy": 1
     },
     "total_peers": 1
   },
   "mump2p": {
     "peer_ids": ["12D3KooWQKjdLGDYu1b2p4NJ39iuFsVArXmkrA77co7a2gDD94uv", "..."],
     "peers_per_topic": {
-      "/eth2/c6ecb76c/beacon_block/ssz_snappy": 5,
+      "/eth2/5ad30129/beacon_block/ssz_snappy": 5,
+      "/eth2/5ad30129/execution_payload/ssz_snappy": 5,
       "mump2p_aggregated_messages": 5
     },
     "total_peers": 13
   },
   "rlnc_config": {
     "forward_shard_threshold": 0.75,
+    "heartbeat_ms": 250,
+    "max_shard_size": 4096,
+    "mesh_degree_max": 24,
+    "mesh_degree_min": 12,
+    "mesh_degree_target": 16,
     "publisher_shard_multiplier": 1.2,
     "random_message_size_bytes": 512,
+    "redundancy_fraction": 1.5,
+    "relay_credit_multiplier": 5,
+    "rlnc_k": 16,
     "rlnc_shard_factor": 4
   }
 }
 ```
 
-Use a multiaddr from `libp2p.multiaddrs` that is reachable from your CL host and `peer_id` when configuring your CL client: `--peer=/ip4/YOUR_IP/tcp/33212/p2p/YOUR_PEER_ID`.
+Use a multiaddr from `libp2p.multiaddrs` that is reachable from your CL host and `peer_id` when configuring your CL client: `--peer=/ip4/YOUR_IP/tcp/33212/p2p/YOUR_PEER_ID`. `libp2p.multiaddrs` is the CL listener (`33212`); mesh connectivity is reported under `mump2p.total_peers`, and any configured `agent_mump2p_announce_ip` or `agent_mump2p_not_dialable` mode is logged at startup.
 
 ## Gateway Metrics
 
 **Endpoint:** `GET /metrics`
 
-Metrics are labeled with `gateway_id` and `gateway_cluster_id`. See [Metrics Reference](metrics.md) for the full list. Consumer block-stream series (`mump2p_stream_*`) appear when `stream_enable` is true.
+Metrics are labeled with `gateway_id` and `gateway_cluster_id`. Alongside `mump2p_gateway_*` (including Glamsterdam `mump2p_gateway_execution_payload_*` series), v2.0.2 exposes mump2p v2 protocol (`mump2p_rlnc_*`, `mump2p_config_info`, `mump2p_node_up_info`) and shared-memory (`mump2p_shm_*`) series. See [Metrics Reference](metrics.md) for the full list. Consumer block-stream series (`mump2p_stream_*`) appear when `stream_enable` is true.
 
 **CL connected:** When a CL client connects, `mump2p_gateway_cl_peers` goes from 0 to >=1. Messages flow on both block and attestation topics.
 
@@ -300,7 +310,7 @@ providers:
 Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
 
 <details>
-<summary><strong>Click to expand: Partner Dashboard JSON (v1.3.5)</strong></summary>
+<summary><strong>Click to expand: Partner Dashboard JSON (v2.0.2)</strong></summary>
 
 ```json
 {
@@ -320,7 +330,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
       }
     ]
   },
-  "description": "Partner-facing dashboard for Optimum Gateway v1.3.5. All metrics sourced from the gateway /metrics endpoint. Select your Prometheus datasource and Network (Hoodi or Mainnet), then your gateway (by gateway_label).",
+  "description": "Partner-facing dashboard for Optimum Gateway v2.0.2 (Hoodi / Glamsterdam). All metrics sourced from the gateway /metrics endpoint. Select your Prometheus datasource and Network (Hoodi), then your gateway (by gateway_label).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -1775,6 +1785,175 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
       ],
       "title": "mump2p network attestation propagation",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "id": 600,
+      "panels": [],
+      "title": "Execution Payload (Glamsterdam / Gloas)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prometheus}"
+      },
+      "description": "First-accepted and budget-skipped Gloas execution_payload envelopes per second by direction (cl vs mump2p).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "msg/s",
+            "axisPlacement": "left",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "mappings": [],
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 45
+      },
+      "id": 601,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prometheus}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (direction) (rate(mump2p_gateway_execution_payload_received_total{gateway_label=\"$gateway\"}[5m]))",
+          "legendFormat": "received ({{direction}})",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prometheus}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (direction) (rate(mump2p_gateway_execution_payload_skipped_total{gateway_label=\"$gateway\"}[5m]))",
+          "legendFormat": "skipped ({{direction}})",
+          "refId": "B"
+        }
+      ],
+      "title": "Execution payloads received & skipped",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prometheus}"
+      },
+      "description": "Received Gloas execution_payload envelope size (p50 and p95).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "left",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "mappings": [],
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 45
+      },
+      "id": 602,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prometheus}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.5, sum by(le) (rate(mump2p_gateway_execution_payload_size_bytes_bucket{gateway_label=\"$gateway\"}[5m])))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prometheus}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(mump2p_gateway_execution_payload_size_bytes_bucket{gateway_label=\"$gateway\"}[5m])))",
+          "legendFormat": "p95",
+          "refId": "B"
+        }
+      ],
+      "title": "Execution payload size (p50 / p95)",
+      "type": "timeseries"
     }
   ],
   "preload": false,
@@ -1783,7 +1962,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
   "tags": [
     "optimum",
     "partner",
-    "v1.3.5"
+    "v2.0.2"
   ],
   "templating": {
     "list": [
@@ -1864,7 +2043,7 @@ Copy the JSON below into `grafana-dashboards/partner-dashboard.json`:
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Optimum Gateway - Partner Dashboard (v1.3.5)",
+  "title": "Optimum Gateway - Partner Dashboard (v2.0.2)",
   "uid": "partner-gateway-v1"
 }
 ```
@@ -1913,6 +2092,11 @@ The Partner Dashboard includes the following sections:
 * **Attestation propagation at $gateway** - end-to-end latency from sender gateway emit to receiver gateway decode (p50 and p95)
 * **mump2p network attestation propagation** - time for attestations to reach 50% and 95% of mump2p nodes once they are injected
 
+### Execution Payload (Glamsterdam / Gloas)
+
+* **Execution payloads received & skipped** - rate of first-accepted and budget-skipped Gloas `execution_payload` envelopes by direction (`cl` vs `mump2p`)
+* **Execution payload size (p50 / p95)** - distribution of received `execution_payload` envelope sizes
+
 
 ## Prometheus Queries (Quick Reference)
 
@@ -1924,6 +2108,8 @@ All queries use gateway-local metrics from the `/metrics` endpoint.
 | mump2p peers                       | `mump2p_gateway_mump2p_peers{gateway_id="$gateway"}`                                                                                  |
 | Block arrival p50 via mump2p       | `histogram_quantile(0.50, sum by(le) (rate(mump2p_gateway_block_arrival_mump2p_ms_bucket{gateway_id="$gateway"}[5m])))`               |
 | mump2p-first slots %               | `rate(mump2p_gateway_blocks_first_seen_mump2p_total[5m]) / (rate(mump2p_gateway_blocks_first_seen_mump2p_total[5m]) + rate(mump2p_gateway_blocks_first_seen_libp2p_total[5m])) * 100`              |
+| Execution payloads received / s    | `sum by (direction) (rate(mump2p_gateway_execution_payload_received_total{gateway_id="$gateway"}[5m]))`                               |
+| Execution payload size p50         | `histogram_quantile(0.50, sum by(le) (rate(mump2p_gateway_execution_payload_size_bytes_bucket{gateway_id="$gateway"}[5m])))`          |
 
 
 ## Stopping the Stack

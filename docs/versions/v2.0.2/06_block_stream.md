@@ -108,7 +108,10 @@ Set `stream_only: true` if you only want the stream and do not run a consensus
 client. The gateway still joins the mesh but does not publish. Because it never
 starts the CL host, `/health` reports `cl_peers`, `cl_health` and
 `subscribed_topics` as `skipped` and returns 200 on the mesh signals alone.
-`/health` does not require `telemetry_enable`.
+`/health` does not require `telemetry_enable`. If a `stream_only` node runs
+inside a private network with no public IP, set `agent_mump2p_not_dialable:
+true` (or `agent_mump2p_announce_ip` behind a TCP load balancer); see
+[Mesh address](02_configuration.md#mesh-address).
 
 The gateway verifies consumer tokens against the JWKS at your `remote_auth_url`,
 so it must point at the same auth service that mints the stream tokens.
@@ -172,7 +175,7 @@ gateway checks `aud=stream`, and caps and revocation key off `sub`
   "sub": "as_6772872d87e3e0e1f6a6c97630413fa9",
   "operator_id": "1",
   "chain_id": "560048",
-  "cluster_ids": ["optimum_ethereum_hoodi_v0_1"],
+  "cluster_ids": ["optimum_ethereum_hoodi_v0_2"],
   "iat": 1786709057,
   "exp": 1786712657
 }
@@ -525,7 +528,7 @@ selected, and exchange it at `https://auth.getoptimum.io/api/v1/stream/token`.
 
 | Network | Console picker | Cluster ID (typical) |
 | --- | --- | --- |
-| Hoodi | Hoodi | `optimum_ethereum_hoodi_v0_1` |
+| Hoodi | Hoodi | `optimum_ethereum_hoodi_v0_2` |
 | Mainnet | Mainnet | `optimum_ethereum_mainnet_v0_1` |
 
 Use the cluster ID Optimum assigned you at onboarding if it differs from the
