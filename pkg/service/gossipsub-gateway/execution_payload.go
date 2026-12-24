@@ -68,14 +68,14 @@ func (s *Service) logMumP2PExecutionPayloadArrival(msg *commonentities.P2PMessag
 // Returns the slot, or 0 if undecodable. Call before dedup so the losing-transport copy still counts.
 func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic string, source entities.Source, msg []byte) uint64 {
 	recvAt := time.Now().UnixMilli()
-	meta, err := consensus.DecodeExecutionPayloadEnvelopeMeta(msg)
+	slot, err := consensus.DecodeExecutionPayloadEnvelopeSlot(msg)
 	if err != nil {
 		telemetry.IncParseSSZError(topic, source)
 		l.Error("failed to decode execution_payload envelope slot", err)
 		return 0
 	}
-	s.srvBootstrapper.HandleExecutionPayload(source, meta.Slot, recvAt)
-	return meta.Slot
+	s.srvBootstrapper.HandleExecutionPayload(source, slot, recvAt)
+	return slot
 }
 
 // processCLExecutionPayload forwards a consensus-client envelope into the mesh.
