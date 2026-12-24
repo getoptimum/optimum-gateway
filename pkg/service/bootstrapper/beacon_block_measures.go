@@ -18,15 +18,21 @@ type blockArrival struct {
 	originGatewayID string
 	upstreamPeerID  string
 	publishedAt     int64
+	isEnvelope      bool // Gloas execution_payload envelope arrival/publish, not a block
 }
 
 func (s *Service) bgHandleBlockEvents() {
 	for ev := range s.blockEvents {
-		if ev.publishedAt > 0 {
+		switch {
+		case ev.isEnvelope && ev.publishedAt > 0:
+			s.composeEnvelopePublishTelemetry(ev)
+		case ev.isEnvelope:
+			s.composeEnvelopeTelemetry(ev)
+		case ev.publishedAt > 0:
 			s.composePublishTelemetry(ev)
-			continue
+		default:
+			s.composeBlockTelemetry(ev)
 		}
-		s.composeBlockTelemetry(ev)
 	}
 }
 
