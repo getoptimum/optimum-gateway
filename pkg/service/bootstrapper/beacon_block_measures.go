@@ -45,9 +45,22 @@ func (s *Service) RecordMumPublishedAt(slot uint64, publishedAt int64) {
 	s.enqueueBlockEvent(&blockArrival{slot: slot, publishedAt: publishedAt})
 }
 
+// newSlotRow is the base per-slot row shared by block, publish and envelope telemetry.
+func (s *Service) newSlotRow(slot uint64) *entities.LatencyComparator {
+	return &entities.LatencyComparator{
+		GatewayID: s.cfg.GatewayID,
+		ChainID:   s.srvForkMgr.AppChainID(),
+		BlockSlot: slot,
+		SlotTime:  chainstate.SlotStartTime(slot).UnixMilli(),
+	}
+}
+
 // composePublishTelemetry marks the publish as this gateway's mump2p first-seen,
 // so a later copy from another publisher cannot set t_mum_seen.
 func (s *Service) composePublishTelemetry(ev *blockArrival) {
+	created := s.newSlotRow(ev.slot)
+	created.MumPublishedAtMs = ev.publishedAt
+	created.MumSeenAtMs = ev.publishedAt
 	s.trackedSlots.Upsert(ev.slot, func(value *entities.LatencyComparator) *entities.LatencyComparator {
 		value.ChainID = s.srvForkMgr.AppChainID()
 		value.MumPublishedAtMs = ev.publishedAt
@@ -55,14 +68,7 @@ func (s *Service) composePublishTelemetry(ev *blockArrival) {
 			value.MumSeenAtMs = ev.publishedAt
 		}
 		return value
-	}, &entities.LatencyComparator{
-		GatewayID:        s.cfg.GatewayID,
-		ChainID:          s.srvForkMgr.AppChainID(),
-		BlockSlot:        ev.slot,
-		SlotTime:         chainstate.SlotStartTime(ev.slot).UnixMilli(),
-		MumPublishedAtMs: ev.publishedAt,
-		MumSeenAtMs:      ev.publishedAt,
-	})
+	}, created)
 	s.enqueueBlockLatencyExport(ev.slot)
 }
 
@@ -101,15 +107,10 @@ func (s *Service) enqueueBlockEvent(ev *blockArrival) {
 }
 
 func (s *Service) composeBlockTelemetry(ev *blockArrival) {
-	created := &entities.LatencyComparator{
-		GatewayID:      s.cfg.GatewayID,
-		GatewayPeerID:  s.nodeMumP2PStr,
-		ChainID:        s.srvForkMgr.AppChainID(),
-		BlockSlot:      ev.slot,
-		ValidatorIndex: ev.proposerIndex,
-		SlotTime:       chainstate.SlotStartTime(ev.slot).UnixMilli(), // expected start time of the slot
-		BlockSize:      ev.blockSize,
-	}
+	created := s.newSlotRow(ev.slot)
+	created.GatewayPeerID = s.nodeMumP2PStr
+	created.ValidatorIndex = ev.proposerIndex
+	created.BlockSize = ev.blockSize
 	switch ev.source {
 	case entities.SourceMumP2P:
 		created.MumSeenAtMs = ev.recvAt // mark time when we received block from mump2p
@@ -126,11 +127,21 @@ func (s *Service) composeBlockTelemetry(ev *blockArrival) {
 		// Record routing information for hop-by-hop latency analysis
 		telemetry.RecordBlockPathArrival(false, ev.recvAt, created.SlotTime, "", ev.upstreamPeerID)
 	}
-	// firstForSlot will be true if this is the first time we're seeing this slot, which we use to increment the appropriate telemetry counter.
-	firstForSlot := true
+	// First block for the slot even if an envelope created the row first (no block timing yet).
+	firstBlockForSlot := true
 	s.trackedSlots.Upsert(ev.slot, func(value *entities.LatencyComparator) *entities.LatencyComparator {
-		firstForSlot = false
+		firstBlockForSlot = value.EthSeenAtMs == 0 && value.MumSeenAtMs == 0
 		value.ChainID = s.srvForkMgr.AppChainID()
+		// Backfill block metadata an envelope- or publish-created row lacks.
+		if value.GatewayPeerID == "" {
+			value.GatewayPeerID = s.nodeMumP2PStr
+		}
+		if value.ValidatorIndex == 0 {
+			value.ValidatorIndex = ev.proposerIndex
+		}
+		if value.BlockSize == 0 {
+			value.BlockSize = ev.blockSize
+		}
 		switch ev.source {
 		case entities.SourceLibP2P:
 			if value.EthSeenAtMs == 0 {
@@ -153,7 +164,7 @@ func (s *Service) composeBlockTelemetry(ev *blockArrival) {
 		}
 		return value
 	}, created)
-	if firstForSlot {
+	if firstBlockForSlot {
 		telemetry.IncBlocksFirstSeen(ev.source)
 	}
 	s.enqueueBlockLatencyExport(ev.slot)

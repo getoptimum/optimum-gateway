@@ -51,7 +51,9 @@ func (s *Service) processCLBeaconBlock(l logger.AppLogger, msg *entities.CLMessa
 	if s.nodeMumP2P == nil {
 		return
 	}
-	s.publishToMum(l, msg.Topic, msg.Message, slot)
+	if publishedAt := s.publishRawToMum(l, msg.Topic, msg.Message); publishedAt > 0 && slot > 0 {
+		s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
+	}
 }
 
 // Returns the publish time, or 0 on failure, so the caller can mark the slot publisher.
@@ -68,12 +70,6 @@ func (s *Service) publishRawToMum(l logger.AppLogger, topic string, data []byte)
 		return curVal + 1
 	}, 1)
 	return publishedAt
-}
-
-func (s *Service) publishToMum(l logger.AppLogger, topic string, data []byte, slot uint64) {
-	if publishedAt := s.publishRawToMum(l, topic, data); publishedAt > 0 && slot > 0 {
-		s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
-	}
 }
 
 // PublishStreamBlock publishes a block pushed over the stream API to mump2p and,
@@ -96,7 +92,9 @@ func (s *Service) PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome
 		return telemetry.StreamPublishDuplicate
 	}
 	if s.nodeMumP2P != nil {
-		s.publishToMum(l, topic, data, slot)
+		if publishedAt := s.publishRawToMum(l, topic, data); publishedAt > 0 && slot > 0 {
+			s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
+		}
 	}
 	if err := s.forwardToCL(l, topics.TopicBeaconBlock, topic, data, slot, false); err != nil {
 		telemetry.IncreaseBadMessagesToCL()
