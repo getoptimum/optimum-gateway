@@ -65,6 +65,19 @@ func (s *Service) logMumP2PExecutionPayloadArrival(msg *commonentities.P2PMessag
 	)
 }
 
+// Returns the slot, or 0 if undecodable. Call before dedup so the losing-transport copy still counts.
+func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic string, source entities.Source, msg []byte) uint64 {
+	recvAt := time.Now().UnixMilli()
+	slot, err := consensus.DecodeExecutionPayloadEnvelopeSlot(msg)
+	if err != nil {
+		telemetry.IncParseSSZError(topic, source)
+		l.Error("failed to decode execution_payload envelope slot", err)
+		return 0
+	}
+	s.srvBootstrapper.HandleExecutionPayload(source, slot, recvAt)
+	return slot
+}
+
 // processCLExecutionPayload forwards a consensus-client envelope into the mesh.
 // Every gateway type does this, including relay. The message router is not
 // consulted, matching beacon blocks.
@@ -73,6 +86,8 @@ func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CL
 		noteExecutionPayloadSkipped(l, msg.Message, directionMumP2P)
 		return
 	}
+	// Measure arrival before dedup so latency is captured even if mump2p delivered it first.
+	slot := s.measureExecutionPayloadArrival(l, msg.Topic, entities.SourceLibP2P, msg.Message)
 	// The arrival is logged by executionPayloadTracer. Only the first copy is
 	// counted and published.
 	if s.isDuplicateMessage(msg.Message) {
@@ -82,7 +97,10 @@ func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CL
 	if s.nodeMumP2P == nil {
 		return
 	}
-	s.publishToMum(l, msg.Topic, msg.Message, 0)
+	publishedAt := s.publishRawToMum(l, msg.Topic, msg.Message)
+	if publishedAt > 0 && slot > 0 {
+		s.srvBootstrapper.RecordEnvelopeMumPublishedAt(slot, publishedAt)
+	}
 }
 
 func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage) {
