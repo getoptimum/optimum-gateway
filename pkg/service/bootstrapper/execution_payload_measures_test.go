@@ -1,12 +1,16 @@
 package bootstrapper_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
+	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
+	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
+	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
 
 // A non-publisher sees the envelope on both transports; both arrival times are kept, so the
@@ -60,6 +64,61 @@ func TestEnvelopePublisherExclusion(t *testing.T) {
 	require.Equal(t, int64(2000), got.EnvelopeEthSeenAtMs)
 	require.Equal(t, int64(2050), got.EnvelopeMumPublishedAtMs)
 	require.Equal(t, int64(2050), got.EnvelopeMumSeenAtMs, "publisher's envelope mum-seen must be its publish time, not the echo")
+}
+
+func TestEnvelopeFirstSeenAndArrivalMetrics(t *testing.T) {
+	srv, bootstrap, cfg := getTestSrv(t)
+	telemetry.InitMetrics(t.Context(), test_utils.GetClean(t).Log, cfg)
+
+	libBefore := firstSeen(t, "execution_payload_first_seen_libp2p_total")
+	mumBefore := firstSeen(t, "execution_payload_first_seen_mump2p_total")
+	libArrivalBefore := histogramCount(t, "execution_payload_arrival_libp2p_ms")
+	mumArrivalBefore := histogramCount(t, "execution_payload_arrival_mump2p_ms")
+
+	const libFirst = uint64(42)
+	slotTime := chainstate.SlotStartTime(libFirst).UnixMilli()
+	srv.HandleExecutionPayload(entities.SourceLibP2P, libFirst, slotTime+120)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleExecutionPayload(entities.SourceMumP2P, libFirst, slotTime+180)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	// A later copy on the same transport must not count again.
+	srv.HandleExecutionPayload(entities.SourceLibP2P, libFirst, slotTime+200)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+
+	require.Equal(t, libBefore+1, firstSeen(t, "execution_payload_first_seen_libp2p_total"))
+	require.Equal(t, mumBefore, firstSeen(t, "execution_payload_first_seen_mump2p_total"))
+	require.Equal(t, libArrivalBefore+1, histogramCount(t, "execution_payload_arrival_libp2p_ms"))
+	require.Equal(t, mumArrivalBefore+1, histogramCount(t, "execution_payload_arrival_mump2p_ms"))
+
+	const mumFirst = uint64(43)
+	mumSlotTime := chainstate.SlotStartTime(mumFirst).UnixMilli()
+	srv.HandleExecutionPayload(entities.SourceMumP2P, mumFirst, mumSlotTime+90)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, mumBefore+1, firstSeen(t, "execution_payload_first_seen_mump2p_total"))
+	require.Equal(t, libBefore+1, firstSeen(t, "execution_payload_first_seen_libp2p_total"))
+
+	// A block already tracked for the slot must not hide the envelope first-seen count.
+	const afterBlock = uint64(44)
+	afterSlotTime := chainstate.SlotStartTime(afterBlock).UnixMilli()
+	srv.HandleBeaconBlock(entities.SourceLibP2P, afterBlock, 1, 1024, afterSlotTime+50, "", "peer")
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleExecutionPayload(entities.SourceMumP2P, afterBlock, afterSlotTime+140)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, mumBefore+2, firstSeen(t, "execution_payload_first_seen_mump2p_total"))
+}
+
+func histogramCount(t *testing.T, suffix string) uint64 {
+	t.Helper()
+	families, err := telemetry.CustomRegistry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if strings.HasSuffix(family.GetName(), suffix) {
+			require.NotEmpty(t, family.Metric)
+			return family.Metric[0].GetHistogram().GetSampleCount()
+		}
+	}
+	t.Fatal(suffix + " is not registered")
+	return 0
 }
 
 // An envelope arriving before the block creates the per-slot row; the later block must still
