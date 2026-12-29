@@ -2,6 +2,7 @@ package gossipsub_gateway
 
 import (
 	"strings"
+	"time"
 
 	libp2ppubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
+	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	"github.com/getoptimum/optimum-gateway/pkg/utils"
 )
 
@@ -21,9 +23,11 @@ var executionPayloadTopicSuffix = "/" + utils.ExecutionPayloadBase + "/ssz_snapp
 // registered validators pubsub skips validation, so ValidateMessage never fires.
 // Once the gateway has published the mesh copy to its CL, a later libp2p copy
 // is a pubsub duplicate that never reaches handleSubscription; DuplicateMessage
-// still sees it.
+// still sees it and invokes onDuplicate so losing libp2p arrivals are measured.
 type executionPayloadTracer struct {
-	log logger.AppLogger
+	log         logger.AppLogger
+	selfID      peer.ID
+	onDuplicate func(topic string, data []byte, recvAt int64)
 }
 
 var _ libp2ppubsub.RawTracer = (*executionPayloadTracer)(nil)
@@ -41,12 +45,17 @@ func (t *executionPayloadTracer) arrived(msg *libp2ppubsub.Message, firstSeen bo
 	if !strings.HasSuffix(topic, executionPayloadTopicSuffix) {
 		return
 	}
-	logExecutionPayloadArrival(t.log, directionCL, msg.GetData(),
+	recvAt := time.Now().UnixMilli()
+	data := msg.GetData()
+	logExecutionPayloadArrival(t.log, directionCL, data,
 		logger.WithString("source", entities.SourceLibP2P.String()),
 		logger.WithTopic(topic),
 		logger.WithPeerID(msg.ReceivedFrom),
 		logger.WithBool("first_seen", firstSeen),
 	)
+	if !firstSeen && t.onDuplicate != nil && msg.ReceivedFrom != t.selfID && len(data) <= consensus.MaxCompressedGossipSize() {
+		t.onDuplicate(topic, data, recvAt)
+	}
 }
 
 func (t *executionPayloadTracer) AddPeer(peer.ID, protocol.ID)                {}

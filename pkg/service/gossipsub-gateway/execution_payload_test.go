@@ -97,6 +97,39 @@ func TestExecutionPayloadTracerLogsEveryLibP2PCopy(t *testing.T) {
 	}
 }
 
+func TestExecutionPayloadTracerMeasuresRemoteDuplicatesOnly(t *testing.T) {
+	logs, _ := arrivalLogger()
+	self := peer.ID("self-gw")
+	remote := peer.ID("prysm")
+	payload := []byte{9, 8, 7}
+
+	var calls int
+	var gotTopic string
+	var gotData []byte
+	var gotRecvAt int64
+	tr := &executionPayloadTracer{
+		log:    logs,
+		selfID: self,
+		onDuplicate: func(topic string, data []byte, recvAt int64) {
+			calls++
+			gotTopic, gotData, gotRecvAt = topic, data, recvAt
+		},
+	}
+
+	// First copy, self duplicate, and oversized duplicate must not trigger onDuplicate.
+	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, payload, remote))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, payload, self))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, make([]byte, consensus.MaxCompressedGossipSize()+1), remote))
+	require.Zero(t, calls)
+
+	// Remote in-budget duplicate triggers onDuplicate (the mump2p-won case).
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, payload, remote))
+	require.Equal(t, 1, calls)
+	require.Equal(t, testExecutionPayloadTopic, gotTopic)
+	require.Equal(t, payload, gotData)
+	require.Positive(t, gotRecvAt)
+}
+
 // Runs real GossipSub with the gateway's StrictNoSign policy: pubsub skips
 // validation there, so a tracer hooked on ValidateMessage would log nothing.
 func TestExecutionPayloadTracerLogsFirstCopyOnRealHost(t *testing.T) {
@@ -390,6 +423,36 @@ func TestExecutionPayloadStaleSlotIsNotForwarded(t *testing.T) {
 	_, seen := svc.messagesMap.Get(commonhash.XXHash(stale))
 	require.False(t, seen, "stale CL envelope must be dropped before dedup/publish")
 	require.Equal(t, beforeCL, executionPayloadCount(t, "execution_payload_received_total", directionCL))
+}
+
+func TestExecutionPayloadArrivalBucketsResolveAbove5s(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)
+
+	const slotStart int64 = 1_000_000
+	telemetry.RecordExecutionPayloadArrival(entities.SourceMumP2P, slotStart+7500, slotStart)
+
+	families, err := telemetry.CustomRegistry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if !strings.HasSuffix(family.GetName(), "execution_payload_arrival_mump2p_ms") {
+			continue
+		}
+		h := family.Metric[0].GetHistogram()
+		var le5000, le9000 uint64
+		for _, b := range h.GetBucket() {
+			if b.GetUpperBound() == 5000 {
+				le5000 = b.GetCumulativeCount()
+			}
+			if b.GetUpperBound() == 9000 {
+				le9000 = b.GetCumulativeCount()
+			}
+		}
+		require.Greater(t, le9000, le5000, "7500ms arrival must land in a finite bucket above 5000ms")
+		return
+	}
+	t.Fatal("execution_payload_arrival_mump2p_ms metric not registered")
 }
 
 func executionPayloadCount(t *testing.T, name, direction string) float64 {
