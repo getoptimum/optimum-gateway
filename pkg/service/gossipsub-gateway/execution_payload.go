@@ -91,13 +91,24 @@ func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic strin
 	return slot, arrivalFresh
 }
 
+const maxInFlightEnvelopeDecodes = 8
+
+// envelopeDecodeSem caps concurrent 10 MiB Snappy decodes for async duplicate measurement.
+var envelopeDecodeSem = make(chan struct{}, maxInFlightEnvelopeDecodes)
+
 // measureExecutionPayloadAsync decodes the envelope slot off the pubsub callback path
 // for duplicate libp2p copies (which never forward) and feeds bootstrapper telemetry.
 func (s *Service) measureExecutionPayloadAsync(l logger.AppLogger, topic string, source entities.Source, msg []byte, recvAt int64) {
 	if s.srvBootstrapper == nil || s.cfg == nil || !s.cfg.TelemetryEnable {
 		return
 	}
+	select {
+	case envelopeDecodeSem <- struct{}{}:
+	default:
+		return
+	}
 	go func() {
+		defer func() { <-envelopeDecodeSem }()
 		slot, err := consensus.DecodeExecutionPayloadEnvelopeSlot(msg)
 		if err != nil {
 			telemetry.IncParseSSZError(topic, source)
