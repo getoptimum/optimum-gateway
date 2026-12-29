@@ -51,24 +51,25 @@ func (s *Service) processCLBeaconBlock(l logger.AppLogger, msg *entities.CLMessa
 	if s.nodeMumP2P == nil {
 		return
 	}
-	s.publishToMum(l, msg.Topic, msg.Message, slot)
+	if publishedAt := s.publishRawToMum(l, msg.Topic, msg.Message); publishedAt > 0 && slot > 0 {
+		s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
+	}
 }
 
-func (s *Service) publishToMum(l logger.AppLogger, topic string, data []byte, slot uint64) {
+// Returns the publish time, or 0 on failure, so the caller can mark the slot publisher.
+func (s *Service) publishRawToMum(l logger.AppLogger, topic string, data []byte) int64 {
 	publishedAt := time.Now().UnixMilli()
 	if err := s.nodeMumP2P.PublishMessage(s.ctx, topic, data); err != nil {
 		telemetry.IncreaseBadMessagesToMum()
 		l.Error("failed to publish message to mump2p node", err)
-		return
+		return 0
 	}
 	// Count only messages actually published.
 	telemetry.MumP2PTotalMessagesInc(topic)
 	s.statSendMum.Upsert(topic, func(curVal int) int {
 		return curVal + 1
 	}, 1)
-	if slot > 0 {
-		s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
-	}
+	return publishedAt
 }
 
 // PublishStreamBlock publishes a block pushed over the stream API to mump2p and,
@@ -91,7 +92,9 @@ func (s *Service) PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome
 		return telemetry.StreamPublishDuplicate
 	}
 	if s.nodeMumP2P != nil {
-		s.publishToMum(l, topic, data, slot)
+		if publishedAt := s.publishRawToMum(l, topic, data); publishedAt > 0 && slot > 0 {
+			s.srvBootstrapper.RecordMumPublishedAt(slot, publishedAt)
+		}
 	}
 	if err := s.forwardToCL(l, topics.TopicBeaconBlock, topic, data, slot, false); err != nil {
 		telemetry.IncreaseBadMessagesToCL()
@@ -144,12 +147,16 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 	// block measure goes before rejecting self messages: otherwise we send a message,
 	// nobody sends it back (we already have it) and we lose the propagation latency sample.
 	var slot uint64
-	if meta.IsBeaconBlock() {
+	switch {
+	case meta.IsBeaconBlock():
 		var status arrivalStatus
 		slot, status = s.processBeaconBlockArrival(l, msg.Topic, msg.Message, time.Now().UnixMilli(), entities.SourceMumP2P, msg.SourceNodeID, msg.UpstreamPeerID)
 		if status != arrivalFresh {
 			return
 		}
+	case meta.IsExecutionPayload():
+		// before self/dedup so a node that saw it on libp2p first still stamps mump2p arrival
+		s.measureExecutionPayloadArrival(l, msg.Topic, entities.SourceMumP2P, msg.Message)
 	}
 
 	if messageFromSelf {
