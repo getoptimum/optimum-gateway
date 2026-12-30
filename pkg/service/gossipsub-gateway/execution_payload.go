@@ -1,6 +1,7 @@
 package gossipsub_gateway
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/topics"
+	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/utils"
 )
@@ -18,6 +20,7 @@ import (
 const (
 	directionCL     = "cl"
 	directionMumP2P = "mump2p"
+	directionStream = "stream" // arrival log only: a push from a stream client
 )
 
 // noteExecutionPayloadSkipped counts an envelope that was not published.
@@ -80,7 +83,9 @@ func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic strin
 	s.srvBootstrapper.HandleExecutionPayload(source, slot, recvAt)
 
 	currentSlot := chainstate.CurrentSlot(time.Now())
-	if diff := utils.DiffUint64(slot, currentSlot); diff > staleSlotThreshold {
+	diff := utils.DiffUint64(slot, currentSlot)
+	s.emitEnvelope(topic, source, msg, slot, recvAt, diff > staleSlotThreshold)
+	if diff > staleSlotThreshold {
 		l.Info("stale_data, skipping publish of execution_payload",
 			logger.WithUint64("slot", slot),
 			logger.WithUint64("current_slot", currentSlot),
@@ -89,6 +94,31 @@ func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic strin
 		return slot, arrivalStale
 	}
 	return slot, arrivalFresh
+}
+
+// emitEnvelope streams one envelope observation, stale flagged as for blocks, once per source and payload.
+func (s *Service) emitEnvelope(topic string, source entities.Source, msg []byte, slot uint64, recvAt int64, stale bool) {
+	if s.streamHub == nil {
+		return
+	}
+	key := fmt.Sprintf("%s|%s|%s", streamhub.KindEnvelope, source, executionPayloadHash(msg))
+	dup := false // Upsert calls fn under the shard lock only for a live key: an atomic check-and-insert
+	s.streamDedup.Upsert(key, func(v struct{}) struct{} { dup = true; return v }, struct{}{})
+	if dup {
+		return
+	}
+	s.streamHub.Emit(&streamhub.BlockEvent{
+		Kind:           streamhub.KindEnvelope,
+		Slot:           slot,
+		BlockSizeBytes: uint64(len(msg)),
+		Topic:          topic,
+		Source:         source,
+		ReceivedAtMs:   recvAt,
+		GatewayID:      s.cfg.GatewayID,
+		ForkDigest:     s.srvForkMgr.ActiveDigest(),
+		Stale:          stale,
+		Raw:            msg,
+	})
 }
 
 // processCLExecutionPayload forwards a consensus-client envelope into the mesh.
@@ -117,6 +147,50 @@ func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CL
 	if publishedAt > 0 && slot > 0 {
 		s.srvBootstrapper.RecordEnvelopeMumPublishedAt(slot, publishedAt)
 	}
+}
+
+// PublishStreamEnvelope publishes an envelope pushed by a stream client, as processCLExecutionPayload does
+// for the CL's, except that one that does not decode is refused rather than forwarded.
+func (s *Service) PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutcome {
+	topic := topics.BuildFullTopic(s.srvForkMgr.ActiveDigest(), utils.ExecutionPayloadBase)
+	l := s.log.With(
+		logger.WithString("source", entities.SourceStream.String()),
+		logger.WithString("topic", topic),
+		logger.WithInt("size", len(data)),
+	)
+	// A fork without the execution_payload topic would drop the push silently, so refuse it.
+	if !s.srvForkMgr.TopicSupported(topic) {
+		l.Info("refusing streamed execution_payload, topic not active on this fork")
+		return telemetry.StreamPublishInvalid
+	}
+	// Counted as an invalid push only, not as a network skip.
+	if len(data) > consensus.MaxCompressedGossipSize() {
+		l.Info("refusing streamed execution_payload over the publish budget", logger.WithInt("limit", consensus.MaxCompressedGossipSize()))
+		return telemetry.StreamPublishInvalid
+	}
+	if _, err := consensus.DecodeExecutionPayloadEnvelopeSlot(data); err != nil {
+		telemetry.IncParseSSZError(topic, entities.SourceStream)
+		l.Error("refusing streamed execution_payload that does not decode", err)
+		return telemetry.StreamPublishInvalid
+	}
+	logExecutionPayloadArrival(l, directionStream, data, logger.WithString("source", entities.SourceStream.String()), logger.WithTopic(topic))
+	slot, status := s.measureExecutionPayloadArrival(l, topic, entities.SourceStream, data)
+	if status != arrivalFresh {
+		return telemetry.StreamPublishStale
+	}
+	if s.isDuplicateMessage(data) {
+		return telemetry.StreamPublishDuplicate
+	}
+	if s.nodeMumP2P != nil {
+		if publishedAt := s.publishRawToMum(l, topic, data); publishedAt > 0 && slot > 0 {
+			s.srvBootstrapper.RecordEnvelopeMumPublishedAt(slot, publishedAt)
+		}
+	}
+	if err := s.forwardToCL(l, topics.TopicExecutionPayload, topic, data, slot, false); err != nil {
+		telemetry.IncreaseBadMessagesToCL()
+		l.Error("failed to publish streamed execution payload to CL", err)
+	}
+	return telemetry.StreamPublishAccepted
 }
 
 func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage, slot uint64) {

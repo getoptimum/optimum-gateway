@@ -21,9 +21,10 @@ import (
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 )
 
-// BlockPublisher publishes a block pushed by a stream client.
+// BlockPublisher publishes a block or an execution_payload envelope pushed by a stream client.
 type BlockPublisher interface {
 	PublishStreamBlock(data []byte) telemetry.StreamPublishOutcome
+	PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutcome
 }
 
 // GRPCServer serves the consumer block-stream over gRPC on its own listener,
@@ -125,18 +126,27 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 		}
 		return err
 	}
-	if len(req.GetBlock()) > 0 {
-		return status.Error(codes.InvalidArgument, "block is not allowed on the first message")
+	if len(req.GetBlock()) > 0 || len(req.GetEnvelope()) > 0 {
+		return status.Error(codes.InvalidArgument, "block or envelope is not allowed on the first message")
 	}
 	mode, ok := normalizeMode(req.GetMode())
 	if !ok {
 		return status.Error(codes.InvalidArgument, "invalid mode")
 	}
-	if !topicsOK(req.GetTopics()...) {
+	envelopes, ok := grpcTopics(req.GetTopics())
+	if !ok {
 		return status.Error(codes.InvalidArgument, "unsupported topics")
 	}
+	// Envelopes carry full transaction payloads; only the loopback push listener serves them.
+	if envelopes && g.publisher == nil {
+		return status.Error(codes.InvalidArgument, "execution_payload is served on the push listener only")
+	}
 
-	sub := g.hub.Subscribe(g.cfg.BufferSize)
+	subscribe := g.hub.Subscribe
+	if envelopes {
+		subscribe = g.hub.SubscribeWithEnvelopes
+	}
+	sub := subscribe(g.cfg.BufferSize)
 	defer sub.Close()
 
 	// Recv blocks, so client messages are read on their own goroutine. A
@@ -163,6 +173,7 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 			if !ok {
 				return nil
 			}
+			isEnvelope := ev.Kind == streamhub.KindEnvelope
 			if d := sub.Dropped(); d != lastDropped {
 				lastDropped = d
 				lag := &streamv1.BlockEvent{Frame: &streamv1.BlockEvent_Lagged{Lagged: &streamv1.Lagged{Dropped: d}}}
@@ -173,8 +184,10 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 			if err := stream.Send(toProto(ev, raw)); err != nil {
 				return err
 			}
-			live.observe(ev.Slot)
-			telemetry.RecordStreamEventSent()
+			if !isEnvelope { // heartbeats and the sent counter are about blocks
+				live.observe(ev.Slot)
+				telemetry.RecordStreamEventSent()
+			}
 		case <-raC:
 			if auth.reverify() {
 				return status.Error(codes.Unauthenticated, "token expired, refresh required")
@@ -204,7 +217,7 @@ func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv
 			}
 			return
 		}
-		push := len(m.GetBlock()) > 0
+		push := len(m.GetBlock()) > 0 || len(m.GetEnvelope()) > 0
 		t := m.GetToken()
 		var id Identity
 		if t != "" {
@@ -239,11 +252,32 @@ func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv
 			cancel(denial)
 			return
 		}
-		telemetry.RecordStreamPublish(publisher.PublishStreamBlock(m.GetBlock()))
+		if b := m.GetBlock(); len(b) > 0 {
+			telemetry.RecordStreamPublish(publisher.PublishStreamBlock(b))
+		}
+		if e := m.GetEnvelope(); len(e) > 0 {
+			telemetry.RecordStreamPublish(publisher.PublishStreamEnvelope(e))
+		}
 	}
 }
 
 func toProto(ev *streamhub.BlockEvent, raw bool) *streamv1.BlockEvent {
+	if ev.Kind == streamhub.KindEnvelope {
+		e := &streamv1.Envelope{
+			Slot:         ev.Slot,
+			SizeBytes:    ev.BlockSizeBytes,
+			Topic:        ev.Topic,
+			Source:       string(ev.Source),
+			ReceivedAtMs: ev.ReceivedAtMs,
+			GatewayId:    ev.GatewayID,
+			ForkDigest:   ev.ForkDigest,
+			Stale:        ev.Stale,
+		}
+		if raw {
+			e.Raw = ev.Raw
+		}
+		return &streamv1.BlockEvent{Frame: &streamv1.BlockEvent_Envelope{Envelope: e}}
+	}
 	b := &streamv1.Block{
 		Slot:           ev.Slot,
 		ProposerIndex:  ev.ProposerIndex,

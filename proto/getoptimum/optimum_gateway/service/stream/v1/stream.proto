@@ -19,7 +19,9 @@ service BlockStreamService {
 // SubscribeRequest selects the payload mode and topics for a subscription.
 message SubscribeRequest {
   string mode = 1; // "metadata" (default) or "raw"
-  repeated string topics = 2; // validated only; v1 has one topic, so nothing is filtered
+  // topics: "beacon_block" (the default, always sent) and "execution_payload", which adds
+  // Envelope frames (gRPC only). Anything else is an error.
+  repeated string topics = 2;
   // token carries a refreshed aud=stream JWT on a later message. Ignored on
   // the first, which authenticates from the authorization header as before.
   string token = 3;
@@ -27,6 +29,9 @@ message SubscribeRequest {
   // Empty means no block. A block on the first
   // message is an error. When a message carries both, token applies before block.
   bytes block = 4;
+  // envelope is an execution_payload envelope to publish, as its gossip payload
+  // snappy(SSZ(SignedExecutionPayloadEnvelope)). Same rules as block; block applies first.
+  bytes envelope = 5;
 }
 
 // BlockEvent is one frame: a block observation, a lag signal, or a liveness
@@ -37,6 +42,7 @@ message BlockEvent {
     Block block = 1;
     Lagged lagged = 2;
     Heartbeat heartbeat = 3;
+    Envelope envelope = 4; // only for subscribers that asked for "execution_payload"
   }
 }
 
@@ -64,6 +70,19 @@ message Heartbeat {
   uint64 last_slot = 1; // slot of the most recent block emitted, 0 if none yet
   uint64 expected_slot = 2; // slot the chain should be on now, from wall clock
   uint64 silence_ms = 3; // since the last block was emitted
+}
+
+// Envelope is one observation of a Gloas execution_payload envelope.
+message Envelope {
+  uint64 slot = 1;
+  uint64 size_bytes = 2;
+  string topic = 3;
+  string source = 4;
+  int64 received_at_ms = 5;
+  string gateway_id = 6;
+  string fork_digest = 7;
+  bool stale = 8;
+  bytes raw = 9; // present only in raw mode
 }
 
 // Lagged reports the cumulative drop count after a buffer overflow.

@@ -23,16 +23,21 @@ const (
 
 // SubscribeRequest selects the payload mode and topics for a subscription.
 type SubscribeRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Mode   string                 `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`     // "metadata" (default) or "raw"
-	Topics []string               `protobuf:"bytes,2,rep,name=topics,proto3" json:"topics,omitempty"` // validated only; v1 has one topic, so nothing is filtered
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Mode  string                 `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"` // "metadata" (default) or "raw"
+	// topics: "beacon_block" (the default, always sent) and "execution_payload", which adds
+	// Envelope frames (gRPC only). Anything else is an error.
+	Topics []string `protobuf:"bytes,2,rep,name=topics,proto3" json:"topics,omitempty"`
 	// token carries a refreshed aud=stream JWT on a later message. Ignored on
 	// the first, which authenticates from the authorization header as before.
 	Token string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
 	// block is a block to publish, as the gossip payload snappy(SSZ(SignedBeaconBlock)).
 	// Empty means no block. A block on the first
 	// message is an error. When a message carries both, token applies before block.
-	Block         []byte `protobuf:"bytes,4,opt,name=block,proto3" json:"block,omitempty"`
+	Block []byte `protobuf:"bytes,4,opt,name=block,proto3" json:"block,omitempty"`
+	// envelope is an execution_payload envelope to publish, as its gossip payload
+	// snappy(SSZ(SignedExecutionPayloadEnvelope)). Same rules as block; block applies first.
+	Envelope      []byte `protobuf:"bytes,5,opt,name=envelope,proto3" json:"envelope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -95,6 +100,13 @@ func (x *SubscribeRequest) GetBlock() []byte {
 	return nil
 }
 
+func (x *SubscribeRequest) GetEnvelope() []byte {
+	if x != nil {
+		return x.Envelope
+	}
+	return nil
+}
+
 // BlockEvent is one frame: a block observation, a lag signal, or a liveness
 // heartbeat (ADR-0011).
 type BlockEvent struct {
@@ -106,6 +118,7 @@ type BlockEvent struct {
 	//	*BlockEvent_Block
 	//	*BlockEvent_Lagged
 	//	*BlockEvent_Heartbeat
+	//	*BlockEvent_Envelope
 	Frame         isBlockEvent_Frame `protobuf_oneof:"frame"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -175,6 +188,15 @@ func (x *BlockEvent) GetHeartbeat() *Heartbeat {
 	return nil
 }
 
+func (x *BlockEvent) GetEnvelope() *Envelope {
+	if x != nil {
+		if x, ok := x.Frame.(*BlockEvent_Envelope); ok {
+			return x.Envelope
+		}
+	}
+	return nil
+}
+
 type isBlockEvent_Frame interface {
 	isBlockEvent_Frame()
 }
@@ -191,11 +213,17 @@ type BlockEvent_Heartbeat struct {
 	Heartbeat *Heartbeat `protobuf:"bytes,3,opt,name=heartbeat,proto3,oneof"`
 }
 
+type BlockEvent_Envelope struct {
+	Envelope *Envelope `protobuf:"bytes,4,opt,name=envelope,proto3,oneof"` // only for subscribers that asked for "execution_payload"
+}
+
 func (*BlockEvent_Block) isBlockEvent_Frame() {}
 
 func (*BlockEvent_Lagged) isBlockEvent_Frame() {}
 
 func (*BlockEvent_Heartbeat) isBlockEvent_Frame() {}
+
+func (*BlockEvent_Envelope) isBlockEvent_Frame() {}
 
 // Block is one block observation (fields mirror the streamhub hub type).
 type Block struct {
@@ -394,6 +422,115 @@ func (x *Heartbeat) GetSilenceMs() uint64 {
 	return 0
 }
 
+// Envelope is one observation of a Gloas execution_payload envelope.
+type Envelope struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Slot          uint64                 `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`
+	SizeBytes     uint64                 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	Topic         string                 `protobuf:"bytes,3,opt,name=topic,proto3" json:"topic,omitempty"`
+	Source        string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	ReceivedAtMs  int64                  `protobuf:"varint,5,opt,name=received_at_ms,json=receivedAtMs,proto3" json:"received_at_ms,omitempty"`
+	GatewayId     string                 `protobuf:"bytes,6,opt,name=gateway_id,json=gatewayId,proto3" json:"gateway_id,omitempty"`
+	ForkDigest    string                 `protobuf:"bytes,7,opt,name=fork_digest,json=forkDigest,proto3" json:"fork_digest,omitempty"`
+	Stale         bool                   `protobuf:"varint,8,opt,name=stale,proto3" json:"stale,omitempty"`
+	Raw           []byte                 `protobuf:"bytes,9,opt,name=raw,proto3" json:"raw,omitempty"` // present only in raw mode
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Envelope) Reset() {
+	*x = Envelope{}
+	mi := &file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Envelope) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Envelope) ProtoMessage() {}
+
+func (x *Envelope) ProtoReflect() protoreflect.Message {
+	mi := &file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Envelope.ProtoReflect.Descriptor instead.
+func (*Envelope) Descriptor() ([]byte, []int) {
+	return file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Envelope) GetSlot() uint64 {
+	if x != nil {
+		return x.Slot
+	}
+	return 0
+}
+
+func (x *Envelope) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *Envelope) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *Envelope) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Envelope) GetReceivedAtMs() int64 {
+	if x != nil {
+		return x.ReceivedAtMs
+	}
+	return 0
+}
+
+func (x *Envelope) GetGatewayId() string {
+	if x != nil {
+		return x.GatewayId
+	}
+	return ""
+}
+
+func (x *Envelope) GetForkDigest() string {
+	if x != nil {
+		return x.ForkDigest
+	}
+	return ""
+}
+
+func (x *Envelope) GetStale() bool {
+	if x != nil {
+		return x.Stale
+	}
+	return false
+}
+
+func (x *Envelope) GetRaw() []byte {
+	if x != nil {
+		return x.Raw
+	}
+	return nil
+}
+
 // Lagged reports the cumulative drop count after a buffer overflow.
 type Lagged struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -404,7 +541,7 @@ type Lagged struct {
 
 func (x *Lagged) Reset() {
 	*x = Lagged{}
-	mi := &file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes[4]
+	mi := &file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +553,7 @@ func (x *Lagged) String() string {
 func (*Lagged) ProtoMessage() {}
 
 func (x *Lagged) ProtoReflect() protoreflect.Message {
-	mi := &file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes[4]
+	mi := &file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +566,7 @@ func (x *Lagged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lagged.ProtoReflect.Descriptor instead.
 func (*Lagged) Descriptor() ([]byte, []int) {
-	return file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDescGZIP(), []int{4}
+	return file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Lagged) GetDropped() uint64 {
@@ -443,17 +580,19 @@ var File_getoptimum_optimum_gateway_service_stream_v1_stream_proto protoreflect.
 
 const file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDesc = "" +
 	"\n" +
-	"9getoptimum/optimum_gateway/service/stream/v1/stream.proto\x12,getoptimum.optimum_gateway.service.stream.v1\"j\n" +
+	"9getoptimum/optimum_gateway/service/stream/v1/stream.proto\x12,getoptimum.optimum_gateway.service.stream.v1\"\x86\x01\n" +
 	"\x10SubscribeRequest\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x16\n" +
 	"\x06topics\x18\x02 \x03(\tR\x06topics\x12\x14\n" +
 	"\x05token\x18\x03 \x01(\tR\x05token\x12\x14\n" +
-	"\x05block\x18\x04 \x01(\fR\x05block\"\x8b\x02\n" +
+	"\x05block\x18\x04 \x01(\fR\x05block\x12\x1a\n" +
+	"\benvelope\x18\x05 \x01(\fR\benvelope\"\xe1\x02\n" +
 	"\n" +
 	"BlockEvent\x12K\n" +
 	"\x05block\x18\x01 \x01(\v23.getoptimum.optimum_gateway.service.stream.v1.BlockH\x00R\x05block\x12N\n" +
 	"\x06lagged\x18\x02 \x01(\v24.getoptimum.optimum_gateway.service.stream.v1.LaggedH\x00R\x06lagged\x12W\n" +
-	"\theartbeat\x18\x03 \x01(\v27.getoptimum.optimum_gateway.service.stream.v1.HeartbeatH\x00R\theartbeatB\a\n" +
+	"\theartbeat\x18\x03 \x01(\v27.getoptimum.optimum_gateway.service.stream.v1.HeartbeatH\x00R\theartbeat\x12T\n" +
+	"\benvelope\x18\x04 \x01(\v26.getoptimum.optimum_gateway.service.stream.v1.EnvelopeH\x00R\benvelopeB\a\n" +
 	"\x05frame\"\xe8\x02\n" +
 	"\x05Block\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\x04R\x04slot\x12%\n" +
@@ -477,7 +616,20 @@ const file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDesc = "
 	"\tlast_slot\x18\x01 \x01(\x04R\blastSlot\x12#\n" +
 	"\rexpected_slot\x18\x02 \x01(\x04R\fexpectedSlot\x12\x1d\n" +
 	"\n" +
-	"silence_ms\x18\x03 \x01(\x04R\tsilenceMs\"\"\n" +
+	"silence_ms\x18\x03 \x01(\x04R\tsilenceMs\"\xf9\x01\n" +
+	"\bEnvelope\x12\x12\n" +
+	"\x04slot\x18\x01 \x01(\x04R\x04slot\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x02 \x01(\x04R\tsizeBytes\x12\x14\n" +
+	"\x05topic\x18\x03 \x01(\tR\x05topic\x12\x16\n" +
+	"\x06source\x18\x04 \x01(\tR\x06source\x12$\n" +
+	"\x0ereceived_at_ms\x18\x05 \x01(\x03R\freceivedAtMs\x12\x1d\n" +
+	"\n" +
+	"gateway_id\x18\x06 \x01(\tR\tgatewayId\x12\x1f\n" +
+	"\vfork_digest\x18\a \x01(\tR\n" +
+	"forkDigest\x12\x14\n" +
+	"\x05stale\x18\b \x01(\bR\x05stale\x12\x10\n" +
+	"\x03raw\x18\t \x01(\fR\x03raw\"\"\n" +
 	"\x06Lagged\x12\x18\n" +
 	"\adropped\x18\x01 \x01(\x04R\adropped2\xa0\x01\n" +
 	"\x12BlockStreamService\x12\x89\x01\n" +
@@ -495,25 +647,27 @@ func file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDescGZIP(
 	return file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDescData
 }
 
-var file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_goTypes = []any{
 	(*SubscribeRequest)(nil), // 0: getoptimum.optimum_gateway.service.stream.v1.SubscribeRequest
 	(*BlockEvent)(nil),       // 1: getoptimum.optimum_gateway.service.stream.v1.BlockEvent
 	(*Block)(nil),            // 2: getoptimum.optimum_gateway.service.stream.v1.Block
 	(*Heartbeat)(nil),        // 3: getoptimum.optimum_gateway.service.stream.v1.Heartbeat
-	(*Lagged)(nil),           // 4: getoptimum.optimum_gateway.service.stream.v1.Lagged
+	(*Envelope)(nil),         // 4: getoptimum.optimum_gateway.service.stream.v1.Envelope
+	(*Lagged)(nil),           // 5: getoptimum.optimum_gateway.service.stream.v1.Lagged
 }
 var file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_depIdxs = []int32{
 	2, // 0: getoptimum.optimum_gateway.service.stream.v1.BlockEvent.block:type_name -> getoptimum.optimum_gateway.service.stream.v1.Block
-	4, // 1: getoptimum.optimum_gateway.service.stream.v1.BlockEvent.lagged:type_name -> getoptimum.optimum_gateway.service.stream.v1.Lagged
+	5, // 1: getoptimum.optimum_gateway.service.stream.v1.BlockEvent.lagged:type_name -> getoptimum.optimum_gateway.service.stream.v1.Lagged
 	3, // 2: getoptimum.optimum_gateway.service.stream.v1.BlockEvent.heartbeat:type_name -> getoptimum.optimum_gateway.service.stream.v1.Heartbeat
-	0, // 3: getoptimum.optimum_gateway.service.stream.v1.BlockStreamService.Subscribe:input_type -> getoptimum.optimum_gateway.service.stream.v1.SubscribeRequest
-	1, // 4: getoptimum.optimum_gateway.service.stream.v1.BlockStreamService.Subscribe:output_type -> getoptimum.optimum_gateway.service.stream.v1.BlockEvent
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 3: getoptimum.optimum_gateway.service.stream.v1.BlockEvent.envelope:type_name -> getoptimum.optimum_gateway.service.stream.v1.Envelope
+	0, // 4: getoptimum.optimum_gateway.service.stream.v1.BlockStreamService.Subscribe:input_type -> getoptimum.optimum_gateway.service.stream.v1.SubscribeRequest
+	1, // 5: getoptimum.optimum_gateway.service.stream.v1.BlockStreamService.Subscribe:output_type -> getoptimum.optimum_gateway.service.stream.v1.BlockEvent
+	5, // [5:6] is the sub-list for method output_type
+	4, // [4:5] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_init() }
@@ -525,6 +679,7 @@ func file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_init() {
 		(*BlockEvent_Block)(nil),
 		(*BlockEvent_Lagged)(nil),
 		(*BlockEvent_Heartbeat)(nil),
+		(*BlockEvent_Envelope)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -532,7 +687,7 @@ func file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDesc), len(file_getoptimum_optimum_gateway_service_stream_v1_stream_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

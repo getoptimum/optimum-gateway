@@ -131,8 +131,10 @@ func streamPublishTotal(t *testing.T) float64 { t.Helper(); return streamPublish
 
 // fakePublisher returns a fixed outcome and counts the blocks it was given.
 type fakePublisher struct {
-	outcome telemetry.StreamPublishOutcome
-	n       atomic.Int32
+	outcome      telemetry.StreamPublishOutcome
+	n            atomic.Int32
+	envelopes    atomic.Int32
+	lastEnvelope atomic.Pointer[[]byte]
 }
 
 func (p *fakePublisher) PublishStreamBlock([]byte) telemetry.StreamPublishOutcome {
@@ -140,4 +142,12 @@ func (p *fakePublisher) PublishStreamBlock([]byte) telemetry.StreamPublishOutcom
 	return p.outcome
 }
 
+func (p *fakePublisher) PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutcome {
+	p.envelopes.Add(1)
+	p.lastEnvelope.Store(&data)
+	return p.outcome
+}
+
 func (p *fakePublisher) published() int { return int(p.n.Load()) }
+
+func (p *fakePublisher) publishedEnvelopes() int { return int(p.envelopes.Load()) }
