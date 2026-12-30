@@ -1,6 +1,6 @@
 # v2.0.1
 
-> **Supported release (Hoodi only).** v2.0.1 stays supported for **Hoodi only** (`optimum_ethereum_hoodi_v0_2`). **On Hoodi, this was a hard release** because the Hoodi cluster ID changed from `optimum_ethereum_hoodi_v0_1` to **`optimum_ethereum_hoodi_v0_2`** — update both the image and `gateway_cluster_id` together. Hoodi operators should move to **[v2.0.2](../v2.0.2/release_notes.md)** for the Glamsterdam hard fork. **Mainnet operators should run [v1.3.6](../v1.3.6/release_notes.md).** **v1.3.5 and earlier are unsupported** (v1.3.2 and v1.3.3 contained security vulnerabilities).
+> **Supported release (Hoodi only).** v2.0.1 stays supported for **Hoodi only** (`optimum_ethereum_hoodi_v0_2`). **On Hoodi, this was a hard release** because the Hoodi cluster ID changed from `optimum_ethereum_hoodi_v0_1` to **`optimum_ethereum_hoodi_v0_2`** — update both the image and `gateway_cluster_id` together. Hoodi operators should move to **[v2.0.4](../v2.0.4/release_notes.md)** for Glamsterdam support and the fix that stops repeated duplicate deliveries over mump2p. **Mainnet operators should run [v1.3.6](../v1.3.6/release_notes.md).** **v1.3.5 and earlier are unsupported** (v1.3.2 and v1.3.3 contained security vulnerabilities).
 
 ## Highlights
 
@@ -56,8 +56,9 @@ No firewall or CL peering changes are required. Keep `33212` private to your CL 
 
 | Version     | Status                              |
 | ----------- | ----------------------------------- |
-| v2.0.2      | **CURRENT (Hoodi only)**            |
-| v2.0.1      | supported (Hoodi only)              |
+| v2.0.4      | **CURRENT (Hoodi only)**            |
+| v2.0.2      | supported (Hoodi only) / upgrade recommended |
+| v2.0.1      | supported (Hoodi only) / upgrade recommended |
 | v1.3.6      | **supported (Mainnet only)**        |
 | v1.3.5      | DEPRECATED / unsupported            |
 | v1.3.4      | DEPRECATED / unsupported            |
