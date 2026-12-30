@@ -138,6 +138,9 @@ type AppConfig struct {
 	// stream_publish_enable is on. It is separate so the public stream_grpc_addr
 	// keeps a small receive limit.
 	StreamPublishGRPCAddr string `yaml:"stream_publish_grpc_addr" env:"OPT_STREAM_PUBLISH_GRPC_ADDR" default:"127.0.0.1:9602"`
+	// StreamPublishNoAuth lets the loopback push listener take pushes with no token (prototypes on our own
+	// hosts only: anything local can then push). The public listeners still require auth.
+	StreamPublishNoAuth bool `yaml:"stream_publish_no_auth" env:"OPT_STREAM_PUBLISH_NO_AUTH" default:"false"`
 	// Both listeners default to loopback, matching pprof_addr: exposing a
 	// consumer feed on every interface should be a deliberate act, not what
 	// happens when someone flips stream_enable. Binding beyond loopback puts

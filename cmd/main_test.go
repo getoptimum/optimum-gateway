@@ -28,6 +28,13 @@ func (grantedAuth) Authenticate(string) (stream.Identity, error) {
 	return stream.Identity{Subject: "sub", CanPublish: true}, nil
 }
 
+// readOnlyAuth verifies any token but grants no publish right.
+type readOnlyAuth struct{}
+
+func (readOnlyAuth) Authenticate(string) (stream.Identity, error) {
+	return stream.Identity{Subject: "sub"}, nil
+}
+
 type countingPublisher struct{ n atomic.Int32 }
 
 func (p *countingPublisher) PublishStreamBlock([]byte) telemetry.StreamPublishOutcome {
@@ -106,6 +113,43 @@ func TestNewStreamGRPCServers(t *testing.T) {
 		sub = openStream(t, push, conf.StreamPublishGRPCAddr, hub, 1)
 		require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
 		require.Eventually(t, func() bool { return pub.n.Load() == 1 }, 3*time.Second, 5*time.Millisecond)
+	})
+
+	t.Run("push needs a publish grant unless stream_publish_no_auth", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			noAuth bool
+			want   int32
+		}{
+			{"default refuses a push without the grant", false, 0},
+			{"no_auth accepts a push with no token", true, 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				// given
+				conf := &config.AppConfig{
+					StreamGRPCAddr:        freeLoopbackAddr(t),
+					StreamPublishEnable:   true,
+					StreamPublishGRPCAddr: freeLoopbackAddr(t),
+					StreamPublishNoAuth:   tc.noAuth,
+				}
+				pub := &countingPublisher{}
+				hub := streamhub.New()
+				_, push := newStreamGRPCServers(conf, cfg, hub, readOnlyAuth{}, pub, l)
+				sub := openStream(t, push, conf.StreamPublishGRPCAddr, hub, 1)
+
+				// when
+				require.NoError(t, sub.Send(&streamv1.SubscribeRequest{Block: []byte{1}}))
+
+				// then
+				if tc.want == 0 {
+					_, err := sub.Recv()
+					require.Equal(t, codes.PermissionDenied, status.Code(err))
+				} else {
+					require.Eventually(t, func() bool { return pub.n.Load() == tc.want }, 3*time.Second, 5*time.Millisecond)
+				}
+				require.Equal(t, tc.want, pub.n.Load())
+			})
+		}
 	})
 
 	t.Run("push listener has its own limiter", func(t *testing.T) {

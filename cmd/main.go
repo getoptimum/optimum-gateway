@@ -274,7 +274,12 @@ func newStreamGRPCServers(appConf *config.AppConfig, cfg stream.Config, hub *str
 	if appConf.StreamPublishEnable {
 		cfg.Addr = appConf.StreamPublishGRPCAddr
 		cfg.Limiter = stream.NewPushConnLimiter(cfg.MaxConns, cfg.MaxConnsPerSub)
-		push = stream.NewGRPCServer(hub, authenticator, &cfg, l, publisher)
+		pushAuth := authenticator
+		if appConf.StreamPublishNoAuth {
+			l.Info("stream push listener takes pushes without a token (stream_publish_no_auth)", logger.WithString("addr", cfg.Addr))
+			pushAuth = stream.LoopbackPublisherAuthenticator{}
+		}
+		push = stream.NewGRPCServer(hub, pushAuth, &cfg, l, publisher)
 	}
 	return public, push
 }
