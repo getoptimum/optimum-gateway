@@ -13,28 +13,38 @@ import (
 // given a non-positive size.
 const DefaultBufferSize = 64
 
-// Service broadcasts each BlockEvent to all subscribers.
+// Service broadcasts each BlockEvent to all subscribers; envelopes only reach
+// subscribers that asked for them, so they never take a block-only buffer slot.
 type Service struct {
-	bc      *syncx.Broadcaster[*BlockEvent]
+	blocks  *syncx.Broadcaster[*BlockEvent]      // block-only subscribers
+	all     *syncx.Broadcaster[*BlockEvent]      // subscribers that also want envelopes
 	dropped *syncx.RWMap[string, *atomic.Uint64] // listener key -> subscriber drop counter
 }
 
 func New() *Service {
 	return &Service{
-		bc:      syncx.NewBroadcaster[*BlockEvent](),
+		blocks:  syncx.NewBroadcaster[*BlockEvent](),
+		all:     syncx.NewBroadcaster[*BlockEvent](),
 		dropped: syncx.NewRWMap[string, *atomic.Uint64](),
 	}
 }
 
-// Subscribe registers a consumer with a bounded buffer of bufSize events. The
-// caller drains Events() and must Close() when done.
-func (s *Service) Subscribe(bufSize int) *Subscription {
+// Subscribe registers a block-only consumer with a bounded buffer of bufSize
+// events. The caller drains Events() and must Close() when done.
+func (s *Service) Subscribe(bufSize int) *Subscription { return s.subscribe(s.blocks, bufSize) }
+
+// SubscribeWithEnvelopes is Subscribe for a consumer that also gets envelope events.
+func (s *Service) SubscribeWithEnvelopes(bufSize int) *Subscription {
+	return s.subscribe(s.all, bufSize)
+}
+
+func (s *Service) subscribe(bc *syncx.Broadcaster[*BlockEvent], bufSize int) *Subscription {
 	if bufSize <= 0 {
 		bufSize = DefaultBufferSize
 	}
 	key := uuid.New().String()
-	ch := s.bc.RegisterBufferedListener(key, bufSize)
-	sub := &Subscription{svc: s, key: key, events: ch}
+	ch := bc.RegisterBufferedListener(key, bufSize)
+	sub := &Subscription{svc: s, bc: bc, key: key, events: ch}
 	s.dropped.Store(key, &sub.dropped)
 	return sub
 }
@@ -46,19 +56,24 @@ func (s *Service) SubscriberCount() int { return s.dropped.Len() }
 // Emit broadcasts ev without blocking; on a full subscriber buffer the event is
 // dropped. ev is shared read-only, so callers must not mutate it afterwards.
 func (s *Service) Emit(ev *BlockEvent) {
-	s.bc.BroadcastTry(ev, func(key string, num uint64) {
+	onDrop := func(key string, num uint64) {
 		if d, ok := s.dropped.Load(key); ok {
 			d.Add(num)
 		}
 		for range num {
 			telemetry.RecordStreamEventDropped()
 		}
-	})
+	}
+	if ev.Kind != KindEnvelope {
+		s.blocks.BroadcastTry(ev, onDrop)
+	}
+	s.all.BroadcastTry(ev, onDrop)
 }
 
 // Subscription is one consumer's bounded view of the stream.
 type Subscription struct {
 	svc     *Service
+	bc      *syncx.Broadcaster[*BlockEvent]
 	key     string
 	events  chan *BlockEvent
 	dropped atomic.Uint64
@@ -72,6 +87,6 @@ func (s *Subscription) Dropped() uint64 { return s.dropped.Load() }
 
 // Close unregisters the subscriber and closes its channel.
 func (s *Subscription) Close() {
-	s.svc.bc.UnregisterListener(s.key)
+	s.bc.UnregisterListener(s.key)
 	s.svc.dropped.Delete(s.key)
 }

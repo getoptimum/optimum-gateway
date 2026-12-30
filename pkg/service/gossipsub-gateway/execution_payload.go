@@ -20,6 +20,7 @@ import (
 const (
 	directionCL     = "cl"
 	directionMumP2P = "mump2p"
+	directionStream = "stream" // arrival log only: a push from a stream client
 )
 
 // noteExecutionPayloadSkipped counts an envelope that was not published.
@@ -101,10 +102,11 @@ func (s *Service) emitEnvelope(topic string, source entities.Source, msg []byte,
 		return
 	}
 	key := fmt.Sprintf("%s|%s|%s", streamhub.KindEnvelope, source, executionPayloadHash(msg))
-	if _, dup := s.streamDedup.Get(key); dup {
+	dup := false // Upsert calls fn under the shard lock only for a live key: an atomic check-and-insert
+	s.streamDedup.Upsert(key, func(v struct{}) struct{} { dup = true; return v }, struct{}{})
+	if dup {
 		return
 	}
-	s.streamDedup.Put(key, struct{}{})
 	s.streamHub.Emit(&streamhub.BlockEvent{
 		Kind:           streamhub.KindEnvelope,
 		Slot:           slot,
@@ -156,8 +158,14 @@ func (s *Service) PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutc
 		logger.WithString("topic", topic),
 		logger.WithInt("size", len(data)),
 	)
+	// A fork without the execution_payload topic would drop the push silently, so refuse it.
+	if !s.srvForkMgr.TopicSupported(topic) {
+		l.Info("refusing streamed execution_payload, topic not active on this fork")
+		return telemetry.StreamPublishInvalid
+	}
+	// Counted as an invalid push only, not as a network skip.
 	if len(data) > consensus.MaxCompressedGossipSize() {
-		noteExecutionPayloadSkipped(l, data, directionMumP2P)
+		l.Info("refusing streamed execution_payload over the publish budget", logger.WithInt("limit", consensus.MaxCompressedGossipSize()))
 		return telemetry.StreamPublishInvalid
 	}
 	if _, err := consensus.DecodeExecutionPayloadEnvelopeSlot(data); err != nil {
@@ -165,6 +173,7 @@ func (s *Service) PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutc
 		l.Error("refusing streamed execution_payload that does not decode", err)
 		return telemetry.StreamPublishInvalid
 	}
+	logExecutionPayloadArrival(l, directionStream, data, logger.WithString("source", entities.SourceStream.String()), logger.WithTopic(topic))
 	slot, status := s.measureExecutionPayloadArrival(l, topic, entities.SourceStream, data)
 	if status != arrivalFresh {
 		return telemetry.StreamPublishStale

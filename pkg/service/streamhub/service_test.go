@@ -50,3 +50,21 @@ func drainSlots(sub *streamhub.Subscription) []uint64 {
 		}
 	}
 }
+
+// An envelope never takes a slot in a block-only subscriber's buffer, so it cannot cost that subscriber a block.
+func TestEnvelopeReachesOnlySubscribersThatAskedForIt(t *testing.T) {
+	// given
+	s := streamhub.New()
+	blocksOnly := s.Subscribe(1)
+	both := s.SubscribeWithEnvelopes(2)
+
+	// when
+	s.Emit(&streamhub.BlockEvent{Kind: streamhub.KindEnvelope, Slot: 1})
+	s.Emit(&streamhub.BlockEvent{Slot: 2})
+
+	// then
+	require.Zero(t, blocksOnly.Dropped())
+	require.Equal(t, []uint64{2}, drainSlots(blocksOnly))
+	require.Zero(t, both.Dropped())
+	require.Equal(t, []uint64{1, 2}, drainSlots(both))
+}

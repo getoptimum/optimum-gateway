@@ -29,7 +29,7 @@ func newStreamEnvelopeHarness(t *testing.T) (svc *Service, clSub *libp2ppubsub.S
 	require.NoError(t, svc.nodeMumP2P.SubscribeTopic(testExecutionPayloadTopic))
 	clSub = joinCLTopic(t, svc, testExecutionPayloadTopic)
 	svc.streamHub = streamhub.New()
-	events = svc.streamHub.Subscribe(8)
+	events = svc.streamHub.SubscribeWithEnvelopes(8)
 	t.Cleanup(events.Close)
 	return svc, clSub, events
 }

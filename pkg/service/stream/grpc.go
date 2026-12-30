@@ -137,8 +137,16 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 	if !ok {
 		return status.Error(codes.InvalidArgument, "unsupported topics")
 	}
+	// Envelopes carry full transaction payloads; only the loopback push listener serves them.
+	if envelopes && g.publisher == nil {
+		return status.Error(codes.InvalidArgument, "execution_payload is served on the push listener only")
+	}
 
-	sub := g.hub.Subscribe(g.cfg.BufferSize)
+	subscribe := g.hub.Subscribe
+	if envelopes {
+		subscribe = g.hub.SubscribeWithEnvelopes
+	}
+	sub := subscribe(g.cfg.BufferSize)
 	defer sub.Close()
 
 	// Recv blocks, so client messages are read on their own goroutine. A
@@ -166,9 +174,6 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 				return nil
 			}
 			isEnvelope := ev.Kind == streamhub.KindEnvelope
-			if isEnvelope && !envelopes {
-				continue
-			}
 			if d := sub.Dropped(); d != lastDropped {
 				lastDropped = d
 				lag := &streamv1.BlockEvent{Frame: &streamv1.BlockEvent_Lagged{Lagged: &streamv1.Lagged{Dropped: d}}}
@@ -179,10 +184,10 @@ func (g *GRPCServer) Subscribe(stream grpc.BidiStreamingServer[streamv1.Subscrib
 			if err := stream.Send(toProto(ev, raw)); err != nil {
 				return err
 			}
-			if !isEnvelope { // heartbeats report block slots
+			if !isEnvelope { // heartbeats and the sent counter are about blocks
 				live.observe(ev.Slot)
+				telemetry.RecordStreamEventSent()
 			}
-			telemetry.RecordStreamEventSent()
 		case <-raC:
 			if auth.reverify() {
 				return status.Error(codes.Unauthenticated, "token expired, refresh required")
