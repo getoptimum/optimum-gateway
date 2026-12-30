@@ -34,17 +34,20 @@ const (
 
 type Service struct {
 	ctx        context.Context
+	cancel     context.CancelFunc
 	log        logger.AppLogger
 	cfg        *config.AppConfig
 	authMgr    *auth_token.Service
 	srvForkMgr *forks.Service
 
 	nodeMumP2PStr string // This gateway's mump2p peer ID
+	startedAtMs   int64  // Unix ms at service start; slots started earlier are not reported
 	blockEvents   chan *blockArrival
 	trackedSlots  *syncx.TTLMap[uint64, *entities.LatencyComparator]
 
-	// queued block-latency snapshots, flushed in bulk once a minute
-	resendList *syncx.RWSlice[entities.LatencyComparator]
+	// queued block-latency snapshots, flushed in bulk once a minute and on shutdown
+	resendList   *syncx.RWSlice[entities.LatencyComparator]
+	exporterDone chan struct{}
 }
 
 func NewService(
@@ -54,21 +57,35 @@ func NewService(
 	authMgr *auth_token.Service,
 	srvForkMgr *forks.Service,
 ) *Service {
+	svcCtx, cancel := context.WithCancel(ctx)
 	srv := &Service{
-		ctx:        ctx,
+		ctx:        svcCtx,
+		cancel:     cancel,
 		log:        log.With(logger.WithService("bootstrapper")),
 		cfg:        cfg,
 		authMgr:    authMgr,
 		srvForkMgr: srvForkMgr,
 
+		startedAtMs:  time.Now().UnixMilli(),
 		blockEvents:  make(chan *blockArrival, 1024),
 		trackedSlots: syncx.NewTTLMap[uint64, *entities.LatencyComparator](5*time.Minute, 1*time.Minute),
 
-		resendList: syncx.NewRWSlice[entities.LatencyComparator](),
+		resendList:   syncx.NewRWSlice[entities.LatencyComparator](),
+		exporterDone: make(chan struct{}),
 	}
 	go srv.runBlockLatencyExporter()
 	go srv.bgHandleBlockEvents()
 	return srv
+}
+
+// Stop cancels the exporter loop and waits for its final flush to finish.
+func (s *Service) Stop() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.exporterDone != nil {
+		<-s.exporterDone
+	}
 }
 
 func (s *Service) SetGatewayPeerIDStr(peerIDStr string) {

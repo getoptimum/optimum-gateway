@@ -99,6 +99,9 @@ func (s *Service) HandleBeaconBlock(
 }
 
 func (s *Service) enqueueBlockEvent(ev *blockArrival) {
+	if s.startedAtMs > 0 && chainstate.SlotStartTime(ev.slot).UnixMilli() < s.startedAtMs {
+		return
+	}
 	select {
 	case s.blockEvents <- ev:
 	default:

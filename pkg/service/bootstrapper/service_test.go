@@ -47,7 +47,9 @@ func getTestSrv(t *testing.T) (*bootstrapper.Service, *test_utils.LocalBootstrap
 	srvFork, err := forks.NewService(t.Context(), cfg, cnt.Log, srvAuth)
 	require.NoError(t, err)
 
-	return bootstrapper.NewService(cnt.Ctx, cnt.Log, cfg, srvAuth, srvFork), bootstrap, cfg
+	srv := bootstrapper.NewService(cnt.Ctx, cnt.Log, cfg, srvAuth, srvFork)
+	bootstrapper.SetStartedAtMs(srv, 0)
+	return srv, bootstrap, cfg
 }
 
 func TestRegisterAndGetMumP2PPeers_Success(t *testing.T) {
