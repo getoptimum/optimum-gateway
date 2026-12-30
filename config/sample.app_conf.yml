@@ -49,6 +49,7 @@ telemetry_port: 48123
 # stream_publish_enable: false             # default: false (env OPT_STREAM_PUBLISH_ENABLE) — let a consumer push blocks over gRPC (WebSocket stays read-only)
 #                                          # Requires: stream_enable: true, stream_require_auth: true, a loopback IP stream_publish_grpc_addr that differs from stream_addr and stream_grpc_addr, stream_only: false
 # stream_publish_grpc_addr: 127.0.0.1:9602 # default: 127.0.0.1:9602 (env OPT_STREAM_PUBLISH_GRPC_ADDR) — loopback gRPC push listener, started only when stream_publish_enable
+# stream_publish_no_auth: false             # default: false (env OPT_STREAM_PUBLISH_NO_AUTH) — prototypes only: the loopback push listener takes pushes with no token
 #                                          # The public stream_grpc_addr never publishes and accepts client messages up to 64 KiB
 
 # ─── Bootstrap ────────────────────────────────────────────────────────────────

@@ -55,3 +55,13 @@ type allowAllAuthenticator struct{}
 func (allowAllAuthenticator) Authenticate(string) (Identity, error) {
 	return Identity{Subject: devLocalSubject}, nil
 }
+
+const loopbackPublisherSubject = "loopback-publisher"
+
+// LoopbackPublisherAuthenticator grants publish to any caller, token or not. Only for the loopback push
+// listener with stream_publish_auth off, where every caller is a local process.
+type LoopbackPublisherAuthenticator struct{}
+
+func (LoopbackPublisherAuthenticator) Authenticate(string) (Identity, error) {
+	return Identity{Subject: loopbackPublisherSubject, CanPublish: true}, nil
+}
