@@ -35,6 +35,11 @@ func (p *countingPublisher) PublishStreamBlock([]byte) telemetry.StreamPublishOu
 	return telemetry.StreamPublishAccepted
 }
 
+func (p *countingPublisher) PublishStreamEnvelope([]byte) telemetry.StreamPublishOutcome {
+	p.n.Add(1)
+	return telemetry.StreamPublishAccepted
+}
+
 func freeLoopbackAddr(t *testing.T) string {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")

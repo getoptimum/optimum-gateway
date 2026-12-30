@@ -72,7 +72,6 @@ message Heartbeat {
   uint64 silence_ms = 3; // since the last block was emitted
 }
 
-// Lagged reports the cumulative drop count after a buffer overflow.
 // Envelope is one observation of a Gloas execution_payload envelope.
 message Envelope {
   uint64 slot = 1;
@@ -86,6 +85,7 @@ message Envelope {
   bytes raw = 9; // present only in raw mode
 }
 
+// Lagged reports the cumulative drop count after a buffer overflow.
 message Lagged {
   uint64 dropped = 1;
 }

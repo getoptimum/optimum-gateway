@@ -422,7 +422,6 @@ func (x *Heartbeat) GetSilenceMs() uint64 {
 	return 0
 }
 
-// Lagged reports the cumulative drop count after a buffer overflow.
 // Envelope is one observation of a Gloas execution_payload envelope.
 type Envelope struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -532,6 +531,7 @@ func (x *Envelope) GetRaw() []byte {
 	return nil
 }
 
+// Lagged reports the cumulative drop count after a buffer overflow.
 type Lagged struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Dropped       uint64                 `protobuf:"varint,1,opt,name=dropped,proto3" json:"dropped,omitempty"`
