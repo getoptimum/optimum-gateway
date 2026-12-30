@@ -121,6 +121,31 @@ func (s *Service) emitEnvelope(topic string, source entities.Source, msg []byte,
 	})
 }
 
+const maxInFlightEnvelopeDecodes = 8
+
+// measureExecutionPayloadAsync decodes the envelope slot off the pubsub callback path
+// for duplicate libp2p copies (which never forward) and feeds bootstrapper telemetry.
+func (s *Service) measureExecutionPayloadAsync(l logger.AppLogger, topic string, source entities.Source, msg []byte, recvAt int64) {
+	if s.srvBootstrapper == nil || s.cfg == nil || !s.cfg.TelemetryEnable || s.envelopeDecodeSem == nil {
+		return
+	}
+	select {
+	case s.envelopeDecodeSem <- struct{}{}:
+	default:
+		return
+	}
+	go func() {
+		defer func() { <-s.envelopeDecodeSem }()
+		slot, err := consensus.DecodeExecutionPayloadEnvelopeSlot(msg)
+		if err != nil {
+			telemetry.IncParseSSZError(topic, source)
+			l.Error("failed to decode execution_payload envelope slot", err)
+			return
+		}
+		s.srvBootstrapper.HandleExecutionPayload(source, slot, recvAt)
+	}()
+}
+
 // processCLExecutionPayload forwards a consensus-client envelope into the mesh.
 // Every gateway type does this, including relay. The message router is not
 // consulted, matching beacon blocks.
@@ -193,12 +218,17 @@ func (s *Service) PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutc
 	return telemetry.StreamPublishAccepted
 }
 
-func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage, slot uint64) {
+func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage, messageFromSelf bool) {
 	if len(msg.Message) > consensus.MaxCompressedGossipSize() {
-		// Propagation off would not have forwarded it, so it is not a skip.
-		if !s.propagationDisabled(l) {
+		// Propagation off or self-echo would not have forwarded it, so it is not a skip.
+		if !messageFromSelf && !s.isDuplicateMessage(msg.Message) && !s.propagationDisabled(l) {
 			noteExecutionPayloadSkipped(l, msg.Message, directionCL)
 		}
+		return
+	}
+	// Measure before self/dedup so a node that saw libp2p first still stamps mump2p arrival.
+	slot, status := s.measureExecutionPayloadArrival(l, msg.Topic, entities.SourceMumP2P, msg.Message)
+	if status != arrivalFresh || messageFromSelf || s.isDuplicateMessage(msg.Message) {
 		return
 	}
 	// The arrival was logged at receive, before the queue. This counts the first copy.

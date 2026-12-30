@@ -302,7 +302,7 @@ Runtime `gateway_id` in `/health` and metrics is the enrolled `client_id` (JWT `
 
 | Issue                                       | Fix                                                                                                       |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Wrong Docker image tag                      | Use `getoptimum/gateway:v2.0.2` (Hoodi) or `getoptimum/gateway:v1.3.6` (Mainnet)                          |
+| Wrong Docker image tag                      | Use `getoptimum/gateway:v2.0.4` (Hoodi) or `getoptimum/gateway:v1.3.6` (Mainnet)                          |
 | Config edited but container not restarted   | `docker restart optimum-gateway`                                                                          |
 | Running hoodi + mainnet on the same ports   | The second instance needs different ports + its own config + its own credential                           |
 | Duplicate gateway (same API key, two hosts) | One key -> one gateway; generate a second key                                                             |
