@@ -101,7 +101,9 @@ func TestExecutionPayloadTracerMeasuresRemoteDuplicatesOnly(t *testing.T) {
 	logs, _ := arrivalLogger()
 	self := peer.ID("self-gw")
 	remote := peer.ID("prysm")
-	payload := []byte{9, 8, 7}
+	remote2 := peer.ID("lighthouse")
+	libp2pWon := []byte{9, 8, 7}
+	mump2pWon := []byte{6, 5, 4}
 
 	var calls int
 	var gotTopic string
@@ -116,17 +118,21 @@ func TestExecutionPayloadTracerMeasuresRemoteDuplicatesOnly(t *testing.T) {
 		},
 	}
 
-	// First copy, self duplicate, and oversized duplicate must not trigger onDuplicate.
-	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, payload, remote))
-	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, payload, self))
+	// When libp2p wins (remote DeliverMessage), subsequent remote duplicates must not trigger onDuplicate.
+	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, libp2pWon, remote))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, libp2pWon, remote2))
+	// Self duplicates and oversized duplicates must not trigger onDuplicate.
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, self))
 	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, make([]byte, consensus.MaxCompressedGossipSize()+1), remote))
 	require.Zero(t, calls)
 
-	// Remote in-budget duplicate triggers onDuplicate (the mump2p-won case).
-	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, payload, remote))
+	// When mump2p wins (self DeliverMessage), only the first remote duplicate triggers onDuplicate.
+	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, self))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, remote))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, remote2))
 	require.Equal(t, 1, calls)
 	require.Equal(t, testExecutionPayloadTopic, gotTopic)
-	require.Equal(t, payload, gotData)
+	require.Equal(t, mump2pWon, gotData)
 	require.Positive(t, gotRecvAt)
 }
 
@@ -254,10 +260,16 @@ func TestExecutionPayloadReachesTheCL(t *testing.T) {
 	require.Equal(t, before+1, executionPayloadCount(t, "execution_payload_received_total", "mump2p"))
 
 	beforeSkip := executionPayloadCount(t, "execution_payload_skipped_total", "cl")
+	oversized := make([]byte, consensus.MaxCompressedGossipSize()+1)
 	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
 		SourceNodeID: testPeerID,
 		Topic:        testExecutionPayloadTopic,
-		Message:      make([]byte, consensus.MaxCompressedGossipSize()+1),
+		Message:      oversized,
+	})
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID,
+		Topic:        testExecutionPayloadTopic,
+		Message:      oversized,
 	})
 	idle, cancelIdle := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancelIdle()

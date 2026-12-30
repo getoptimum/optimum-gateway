@@ -93,22 +93,19 @@ func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic strin
 
 const maxInFlightEnvelopeDecodes = 8
 
-// envelopeDecodeSem caps concurrent 10 MiB Snappy decodes for async duplicate measurement.
-var envelopeDecodeSem = make(chan struct{}, maxInFlightEnvelopeDecodes)
-
 // measureExecutionPayloadAsync decodes the envelope slot off the pubsub callback path
 // for duplicate libp2p copies (which never forward) and feeds bootstrapper telemetry.
 func (s *Service) measureExecutionPayloadAsync(l logger.AppLogger, topic string, source entities.Source, msg []byte, recvAt int64) {
-	if s.srvBootstrapper == nil || s.cfg == nil || !s.cfg.TelemetryEnable {
+	if s.srvBootstrapper == nil || s.cfg == nil || !s.cfg.TelemetryEnable || s.envelopeDecodeSem == nil {
 		return
 	}
 	select {
-	case envelopeDecodeSem <- struct{}{}:
+	case s.envelopeDecodeSem <- struct{}{}:
 	default:
 		return
 	}
 	go func() {
-		defer func() { <-envelopeDecodeSem }()
+		defer func() { <-s.envelopeDecodeSem }()
 		slot, err := consensus.DecodeExecutionPayloadEnvelopeSlot(msg)
 		if err != nil {
 			telemetry.IncParseSSZError(topic, source)
@@ -150,7 +147,7 @@ func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CL
 func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage, messageFromSelf bool) {
 	if len(msg.Message) > consensus.MaxCompressedGossipSize() {
 		// Propagation off or self-echo would not have forwarded it, so it is not a skip.
-		if !messageFromSelf && !s.propagationDisabled(l) {
+		if !messageFromSelf && !s.isDuplicateMessage(msg.Message) && !s.propagationDisabled(l) {
 			noteExecutionPayloadSkipped(l, msg.Message, directionCL)
 		}
 		return
