@@ -3,12 +3,14 @@ package gossipsub_gateway
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang/snappy"
 	libp2ppubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -20,6 +22,7 @@ import (
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/config"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
+	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 )
@@ -338,6 +341,54 @@ func TestExecutionPayloadCrossDirectionDedup(t *testing.T) {
 	svc.processCLExecutionPayload(svc.log, &entities.CLMessage{
 		Topic: testExecutionPayloadTopic, Message: fromMum,
 	})
+	require.Equal(t, beforeCL, executionPayloadCount(t, "execution_payload_received_total", directionCL))
+}
+
+func makeEnvelopeForSlot(slot uint64) []byte {
+	ssz := make([]byte, 720)
+	binary.LittleEndian.PutUint32(ssz[0:4], 100)      // envMessageOffset
+	binary.LittleEndian.PutUint32(ssz[100:104], 80)   // envPayloadInnerOff
+	binary.LittleEndian.PutUint64(ssz[712:720], slot) // slot_number
+	return snappy.Encode(nil, ssz)
+}
+
+func TestExecutionPayloadStaleSlotIsNotForwarded(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)
+	sub := joinCLTopic(t, svc, testExecutionPayloadTopic)
+
+	current := chainstate.CurrentSlot(time.Now())
+	stale := makeEnvelopeForSlot(current - staleSlotThreshold - 1)
+	fresh := makeEnvelopeForSlot(current)
+
+	// mump2p -> CL: stale envelope must not reach the CL, fresh must.
+	beforeMum := executionPayloadCount(t, "execution_payload_received_total", directionMumP2P)
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: stale,
+	})
+	idle, cancelIdle := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancelIdle()
+	_, err := sub.Next(idle)
+	require.Error(t, err, "stale mump2p envelope must not be forwarded to CL")
+	require.Equal(t, beforeMum, executionPayloadCount(t, "execution_payload_received_total", directionMumP2P))
+
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: fresh,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := sub.Next(ctx)
+	require.NoError(t, err, "fresh mump2p envelope must reach CL")
+	require.Equal(t, fresh, got.Data)
+
+	// CL -> mump2p: stale envelope must not be published or cached in messagesMap.
+	beforeCL := executionPayloadCount(t, "execution_payload_received_total", directionCL)
+	svc.processCLExecutionPayload(svc.log, &entities.CLMessage{
+		Topic: testExecutionPayloadTopic, Message: stale,
+	})
+	_, seen := svc.messagesMap.Get(commonhash.XXHash(stale))
+	require.False(t, seen, "stale CL envelope must be dropped before dedup/publish")
 	require.Equal(t, beforeCL, executionPayloadCount(t, "execution_payload_received_total", directionCL))
 }
 
