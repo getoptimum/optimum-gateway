@@ -5,18 +5,18 @@
 
 ## Supported Versions
 
-| Version | Status                     | Docker Image                |
-| ------- | -------------------------- | --------------------------- |
-| v2.0.4  | CURRENT (Hoodi only)       | `getoptimum/gateway:v2.0.4` |
-| v2.0.2  | supported (Hoodi only) / upgrade recommended | `getoptimum/gateway:v2.0.2` |
-| v2.0.1  | supported (Hoodi only) / upgrade recommended | `getoptimum/gateway:v2.0.1` |
-| v1.3.6  | supported (Mainnet only)   | `getoptimum/gateway:v1.3.6` |
+| Version                             | Status                                       | Docker Image                |
+| ----------------------------------- | -------------------------------------------- | --------------------------- |
+| v2.0.4                              | LATEST (Hoodi only)                          | `getoptimum/gateway:v2.0.4` |
+| v2.0.2 (starts Glamsterdam support) | supported (Hoodi only) / upgrade recommended | `getoptimum/gateway:v2.0.2` |
+| v2.0.1                              | supported (Hoodi only)                       | `getoptimum/gateway:v2.0.1` |
+| v1.3.6                              | supported (Mainnet only)                     | `getoptimum/gateway:v1.3.6` |
 
 ## v2.0.4 (Current — Hoodi only)
 
 **Docker Image:** `getoptimum/gateway:v2.0.4`
 
-v2.0.4 is the current release for **Hoodi only** and the first public release after v2.0.2. Because Glamsterdam is live on Hoodi only, v2.0.4 targets Hoodi (`optimum_ethereum_hoodi_v0_2`) only; **Mainnet operators should continue running [v1.3.6](./versions/v1.3.6/release_notes.md)** (`optimum_ethereum_mainnet_v0_1`). v2.0.2 and v2.0.1 (Hoodi) stay supported, and upgrading them is recommended. v1.3.6 (Mainnet) stays supported.
+v2.0.4 is the current release for **Hoodi only** and the first public release after v2.0.2. Because Glamsterdam is live on Hoodi only, v2.0.4 targets Hoodi (`optimum_ethereum_hoodi_v0_2`) only; **Mainnet operators should continue running [v1.3.6](./versions/v1.3.6/release_notes.md)** (`optimum_ethereum_mainnet_v0_1`). v2.0.2 and v2.0.1 (Hoodi) stay supported. v1.3.6 (Mainnet) stays supported.
 
 ### Highlights
 
