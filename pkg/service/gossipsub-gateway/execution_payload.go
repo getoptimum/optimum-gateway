@@ -1,6 +1,7 @@
 package gossipsub_gateway
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/topics"
+	"github.com/getoptimum/optimum-gateway/pkg/service/streamhub"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/utils"
 )
@@ -80,7 +82,9 @@ func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic strin
 	s.srvBootstrapper.HandleExecutionPayload(source, slot, recvAt)
 
 	currentSlot := chainstate.CurrentSlot(time.Now())
-	if diff := utils.DiffUint64(slot, currentSlot); diff > staleSlotThreshold {
+	diff := utils.DiffUint64(slot, currentSlot)
+	s.emitEnvelope(topic, source, msg, slot, recvAt, diff > staleSlotThreshold)
+	if diff > staleSlotThreshold {
 		l.Info("stale_data, skipping publish of execution_payload",
 			logger.WithUint64("slot", slot),
 			logger.WithUint64("current_slot", currentSlot),
@@ -89,6 +93,30 @@ func (s *Service) measureExecutionPayloadArrival(l logger.AppLogger, topic strin
 		return slot, arrivalStale
 	}
 	return slot, arrivalFresh
+}
+
+// emitEnvelope streams one envelope observation, stale flagged as for blocks, once per source and payload.
+func (s *Service) emitEnvelope(topic string, source entities.Source, msg []byte, slot uint64, recvAt int64, stale bool) {
+	if s.streamHub == nil {
+		return
+	}
+	key := fmt.Sprintf("%s|%s|%s", streamhub.KindEnvelope, source, executionPayloadHash(msg))
+	if _, dup := s.streamDedup.Get(key); dup {
+		return
+	}
+	s.streamDedup.Put(key, struct{}{})
+	s.streamHub.Emit(&streamhub.BlockEvent{
+		Kind:           streamhub.KindEnvelope,
+		Slot:           slot,
+		BlockSizeBytes: uint64(len(msg)),
+		Topic:          topic,
+		Source:         source,
+		ReceivedAtMs:   recvAt,
+		GatewayID:      s.cfg.GatewayID,
+		ForkDigest:     s.srvForkMgr.ActiveDigest(),
+		Stale:          stale,
+		Raw:            msg,
+	})
 }
 
 // processCLExecutionPayload forwards a consensus-client envelope into the mesh.
@@ -117,6 +145,43 @@ func (s *Service) processCLExecutionPayload(l logger.AppLogger, msg *entities.CL
 	if publishedAt > 0 && slot > 0 {
 		s.srvBootstrapper.RecordEnvelopeMumPublishedAt(slot, publishedAt)
 	}
+}
+
+// PublishStreamEnvelope publishes an envelope pushed by a stream client, as processCLExecutionPayload does
+// for the CL's, except that one that does not decode is refused rather than forwarded.
+func (s *Service) PublishStreamEnvelope(data []byte) telemetry.StreamPublishOutcome {
+	topic := topics.BuildFullTopic(s.srvForkMgr.ActiveDigest(), utils.ExecutionPayloadBase)
+	l := s.log.With(
+		logger.WithString("source", entities.SourceStream.String()),
+		logger.WithString("topic", topic),
+		logger.WithInt("size", len(data)),
+	)
+	if len(data) > consensus.MaxCompressedGossipSize() {
+		noteExecutionPayloadSkipped(l, data, directionMumP2P)
+		return telemetry.StreamPublishInvalid
+	}
+	if _, err := consensus.DecodeExecutionPayloadEnvelopeSlot(data); err != nil {
+		telemetry.IncParseSSZError(topic, entities.SourceStream)
+		l.Error("refusing streamed execution_payload that does not decode", err)
+		return telemetry.StreamPublishInvalid
+	}
+	slot, status := s.measureExecutionPayloadArrival(l, topic, entities.SourceStream, data)
+	if status != arrivalFresh {
+		return telemetry.StreamPublishStale
+	}
+	if s.isDuplicateMessage(data) {
+		return telemetry.StreamPublishDuplicate
+	}
+	if s.nodeMumP2P != nil {
+		if publishedAt := s.publishRawToMum(l, topic, data); publishedAt > 0 && slot > 0 {
+			s.srvBootstrapper.RecordEnvelopeMumPublishedAt(slot, publishedAt)
+		}
+	}
+	if err := s.forwardToCL(l, topics.TopicExecutionPayload, topic, data, slot, false); err != nil {
+		telemetry.IncreaseBadMessagesToCL()
+		l.Error("failed to publish streamed execution payload to CL", err)
+	}
+	return telemetry.StreamPublishAccepted
 }
 
 func (s *Service) processMumP2PExecutionPayload(l logger.AppLogger, msg *commonentities.P2PMessage, slot uint64) {

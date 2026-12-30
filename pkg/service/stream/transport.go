@@ -128,6 +128,20 @@ func topicsOK(topics ...string) bool {
 	return true
 }
 
+// grpcTopics is topicsOK plus execution_payload, which only gRPC serves; envelopes reports that it was asked for.
+func grpcTopics(topics []string) (envelopes, ok bool) {
+	for _, t := range topics {
+		switch t {
+		case "", defaultTopic:
+		case string(streamhub.KindEnvelope):
+			envelopes = true
+		default:
+			return false, false
+		}
+	}
+	return envelopes, true
+}
+
 // ConnLimiter enforces the global and per-subject connection caps. One instance
 // is shared by the public transports so the caps stay global across them
 // (ADR-0011); the push listener has its own (NewPushConnLimiter).

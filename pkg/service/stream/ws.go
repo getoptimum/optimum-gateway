@@ -224,6 +224,9 @@ func (s *Server) serve(conn *websocket.Conn, sub *streamhub.Subscription, subjec
 			if !ok {
 				return
 			}
+			if ev.Kind == streamhub.KindEnvelope { // gRPC only
+				continue
+			}
 			// Surface overflow first so the consumer learns it lagged before the
 			// next event lands.
 			if d := sub.Dropped(); d != lastDropped {

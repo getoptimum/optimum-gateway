@@ -4,9 +4,17 @@ package streamhub
 
 import "github.com/getoptimum/optimum-gateway/pkg/entities"
 
+// Kind is what a BlockEvent observed; the zero value is a beacon block.
+type Kind string
+
+// KindEnvelope is a Gloas execution_payload envelope: only Slot, BlockSizeBytes (its size), Topic,
+// Source, ReceivedAtMs, GatewayID, ForkDigest, Stale and Raw are set.
+const KindEnvelope Kind = "execution_payload"
+
 // BlockEvent identifies an observation by Slot, ProposerIndex, and Source (ADR-0011).
 // Raw contains verbatim SSZ-Snappy data in raw mode and is omitted in metadata mode.
 type BlockEvent struct {
+	Kind           Kind            `json:"kind,omitempty"`
 	Slot           uint64          `json:"slot"`
 	ProposerIndex  uint64          `json:"proposer_index"`
 	ParentRoot     []byte          `json:"parent_root"`
