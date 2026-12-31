@@ -17,3 +17,7 @@ func SetExportRetryWait(d time.Duration) func() {
 	exportRetryWait = d
 	return func() { exportRetryWait = prev }
 }
+
+func PendingExportCount(s *Service) int {
+	return s.resendList.Len()
+}

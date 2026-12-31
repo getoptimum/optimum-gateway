@@ -268,7 +268,9 @@ func TestStopFlushesPendingBlockLatency(t *testing.T) {
 
 	const slot = uint64(200)
 	srv.HandleBeaconBlock(entities.SourceMumP2P, slot, 9, 1024, 1_500, "origin-a", "upstream-a")
-	time.Sleep(20 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return bootstrapper.PendingExportCount(srv) > 0
+	}, time.Second, time.Millisecond)
 
 	// Ticker is set to 1h, so nothing should be exported before Stop.
 	bootstrap.AssertNoBlockLatencyRequest(t, 100*time.Millisecond)
