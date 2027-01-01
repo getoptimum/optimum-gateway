@@ -132,10 +132,12 @@ type AppConfig struct {
 	// StreamOnly skips the CL host and ingest: no CL connection, never publishes
 	// into the mesh. Requires stream_enable.
 	StreamOnly bool `yaml:"stream_only" env:"OPT_STREAM_ONLY" default:"false"`
-	// StreamPublishEnable lets an authenticated consumer push blocks into the
-	// gateway over gRPC. Needs stream_enable, stream_require_auth, a loopback
-	// stream_grpc_addr and stream_only off.
+	// StreamPublishEnable opens the push listener stream_publish_grpc_addr (see Validate for the requirements).
 	StreamPublishEnable bool `yaml:"stream_publish_enable" env:"OPT_STREAM_PUBLISH_ENABLE" default:"false"`
+	// StreamPublishGRPCAddr is the loopback gRPC push listener, opened only when
+	// stream_publish_enable is on. It is separate so the public stream_grpc_addr
+	// keeps a small receive limit.
+	StreamPublishGRPCAddr string `yaml:"stream_publish_grpc_addr" env:"OPT_STREAM_PUBLISH_GRPC_ADDR" default:"127.0.0.1:9602"`
 	// Both listeners default to loopback, matching pprof_addr: exposing a
 	// consumer feed on every interface should be a deliberate act, not what
 	// happens when someone flips stream_enable. Binding beyond loopback puts
@@ -468,9 +470,29 @@ func (c *AppConfig) Validate() error {
 		}
 		// Push tokens travel over plaintext gRPC, so they must stay on loopback.
 		// An IP literal only: a hostname such as localhost can resolve elsewhere.
-		ap, err := netip.ParseAddrPort(strings.TrimSpace(c.StreamGRPCAddr))
-		if err != nil || !ap.Addr().IsLoopback() {
-			return fmt.Errorf("stream_publish_enable requires a loopback IP stream_grpc_addr, got %q", c.StreamGRPCAddr)
+		pa := strings.TrimSpace(c.StreamPublishGRPCAddr)
+		ap, err := netip.ParseAddrPort(pa)
+		if err != nil || !ap.Addr().IsLoopback() || ap.Port() == 0 {
+			return fmt.Errorf("stream_publish_enable requires a loopback IP stream_publish_grpc_addr with a non-zero port, got %q", c.StreamPublishGRPCAddr)
+		}
+		// Compare bind endpoints, not strings: [::1] and [0:0:0:0:0:0:0:1] are one
+		// address, and a wildcard on the same port takes the loopback one too.
+		collides := func(addr string) bool {
+			s := strings.TrimSpace(addr)
+			if strings.HasPrefix(s, ":") {
+				s = "0.0.0.0" + s // ":port" binds every address
+			}
+			o, err := netip.ParseAddrPort(s)
+			if err != nil {
+				return s == pa
+			}
+			return o.Port() == ap.Port() && (o.Addr().IsUnspecified() || o.Addr().Unmap() == ap.Addr().Unmap())
+		}
+		if collides(c.StreamAddr) {
+			return fmt.Errorf("stream_publish_grpc_addr and stream_addr must differ, got %q", c.StreamPublishGRPCAddr)
+		}
+		if collides(c.StreamGRPCAddr) {
+			return fmt.Errorf("stream_publish_grpc_addr and stream_grpc_addr must differ, got %q", c.StreamPublishGRPCAddr)
 		}
 	}
 

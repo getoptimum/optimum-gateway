@@ -23,7 +23,7 @@ cmd/main.go
 │   ├── aggregator.Service           (Batch attestations into containers)
 │   └── channels: clMessages, mumP2PMessages
 ├── telemetry service           (Prometheus, Loki, Mimir pushers)
-├── stream servers              (Consumer block stream: WebSocket + gRPC, fed by streamhub; ADR-0011)
+├── stream servers              (Consumer block stream: WebSocket + gRPC, plus a loopback gRPC push listener when publish is on, fed by streamhub; ADR-0011)
 └── HTTP router (Fiber)          (Metrics, /api/v1/*, /health)
 ```
 
@@ -180,7 +180,7 @@ libp2p messages and mump2p messages both cached via `messagesMap` (TTL map, 2 mi
 ### Graceful Shutdown
 
 - Main loop blocks on signal channel; receives interrupt/SIGTERM
-- Calls `appRouter.Stop()`, then the stream servers (WebSocket with a 5s timeout, then gRPC), then `srvGateway.Stop()`
+- Calls `appRouter.Stop()`, then the stream servers (WebSocket with a 5s timeout, then the gRPC consumer server, then the gRPC push server), then `srvGateway.Stop()`
 - Waits for `lokiDone` and `mimirDone` channels to flush before exit
 
 ## File Structure Essentials

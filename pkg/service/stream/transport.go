@@ -129,10 +129,14 @@ func topicsOK(topics ...string) bool {
 }
 
 // ConnLimiter enforces the global and per-subject connection caps. One instance
-// is shared by both transports so the caps stay global, not per-transport (ADR-0011).
+// is shared by the public transports so the caps stay global across them
+// (ADR-0011); the push listener has its own (NewPushConnLimiter).
 type ConnLimiter struct {
 	maxConns       int
 	maxConnsPerSub int
+	// noOldestGauge: the oldest-start gauge is process-wide, so a second
+	// limiter publishing it would overwrite the public listeners' value.
+	noOldestGauge bool
 
 	mu     sync.Mutex
 	conns  int
@@ -151,6 +155,15 @@ func NewConnLimiter(maxConns, maxConnsPerSub int) *ConnLimiter {
 		perSub:         make(map[string]int),
 		starts:         make(map[uint64]time.Time),
 	}
+}
+
+// NewPushConnLimiter returns a limiter for the push listener: same caps, but
+// separate from the public ones so public consumers cannot fill the push
+// listener's slots, and it leaves the oldest-connection gauge to the public limiter.
+func NewPushConnLimiter(maxConns, maxConnsPerSub int) *ConnLimiter {
+	l := NewConnLimiter(maxConns, maxConnsPerSub)
+	l.noOldestGauge = true
+	return l
 }
 
 // acquire admits a connection when both caps allow it, returning the closer
@@ -208,6 +221,9 @@ var publishOldestStart = telemetry.SetStreamOldestConnectionStart
 // publishOldest republishes the oldest start. Called on every membership
 // change, the only time the answer can change, so no ticker is needed.
 func (l *ConnLimiter) publishOldest() {
+	if l.noOldestGauge {
+		return
+	}
 	oldest := l.oldestStart()
 	if oldest.IsZero() {
 		publishOldestStart(0)

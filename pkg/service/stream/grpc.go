@@ -43,6 +43,10 @@ type GRPCServer struct {
 // after auth, so one unauthenticated socket would otherwise be unbounded.
 const maxConcurrentStreams = 256
 
+// consumerMaxRecvMsgSize bounds a client message on the public listener:
+// consumers only send the subscribe request and token refreshes.
+const consumerMaxRecvMsgSize = 64 << 10
+
 // NewGRPCServer builds the consumer gRPC server. It does not start listening;
 // call Run.
 func NewGRPCServer(hub *streamhub.Service, auth ConsumerAuthenticator, cfg *Config, log logger.AppLogger, publisher BlockPublisher) *GRPCServer {
@@ -58,12 +62,14 @@ func NewGRPCServer(hub *streamhub.Service, auth ConsumerAuthenticator, cfg *Conf
 		}),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 	}
-	// A nil publisher means publish is off (main.go passes nil then): keep the
-	// 4 MiB default so a read-only listener gains no larger messages (ADR-0011).
-	// The extra 64 KiB covers protobuf framing and a JWT in the same message.
+	// gRPC decodes a whole message before any handler check, so the limit is
+	// the only bound. Only the push listener (non-nil publisher) takes blocks;
+	// the extra 64 KiB covers protobuf framing and a JWT in the same message.
+	recvLimit := consumerMaxRecvMsgSize
 	if publisher != nil {
-		opts = append(opts, grpc.MaxRecvMsgSize(consensus.MaxCompressedGossipSize()+64<<10))
+		recvLimit = consensus.MaxCompressedGossipSize() + 64<<10
 	}
+	opts = append(opts, grpc.MaxRecvMsgSize(recvLimit))
 	g := &GRPCServer{
 		hub:       hub,
 		auth:      auth,
@@ -226,7 +232,7 @@ func recvLoop(stream grpc.BidiStreamingServer[streamv1.SubscribeRequest, streamv
 			case err != nil:
 				denial, reason = status.Error(codes.Unauthenticated, "token no longer verifies"), "token no longer verifies"
 			case publisher == nil:
-				reason = "publish disabled"
+				reason = "publish not served on this listener"
 			}
 			telemetry.RecordStreamPublish(telemetry.StreamPublishDenied)
 			auth.log.Error("closing consumer stream, push denied", err, logger.WithString("subject", auth.subject), logger.WithString("reason", reason))
