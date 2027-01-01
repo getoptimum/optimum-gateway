@@ -56,10 +56,11 @@ type Service struct {
 	srvMsgRouter                *message_router.Service
 	authMgr                     *auth_token.Service // always non-nil; degrades to no-op when auth is disabled. Used for Bearer on outbound bootstrap calls and JWT in peer handshake.
 
-	messagesMap   *syncx.TTLMap[uint64, struct{}]
-	streamDedup   *syncx.TTLMap[string, struct{}] // stream emit dedup: (source, slot, proposer, state_root)
-	sszEncoder    *consensus.SSZSnappyCodec
-	networkStatus atomic.Pointer[consensus.StatusV2] // latest peer status, normalized to v2, for outbound handshakes
+	messagesMap       *syncx.TTLMap[uint64, struct{}]
+	streamDedup       *syncx.TTLMap[string, struct{}] // stream emit dedup: (source, slot, proposer, state_root)
+	envelopeDecodeSem chan struct{}                   // caps concurrent async duplicate envelope decodes
+	sszEncoder        *consensus.SSZSnappyCodec
+	networkStatus     atomic.Pointer[consensus.StatusV2] // latest peer status, normalized to v2, for outbound handshakes
 
 	statSendMum *syncx.RWMap[string, int]
 	statSendLib *syncx.RWMap[string, int]
@@ -114,6 +115,7 @@ func NewService(
 		mumP2PMessages:    make(chan *commonentities.P2PMessage, 1_000),
 		messagesMap:       syncx.NewTTLMap[uint64, struct{}](2*time.Minute, 2*time.Minute),
 		streamDedup:       syncx.NewTTLMap[string, struct{}](streamDedupTTL, streamDedupTTL),
+		envelopeDecodeSem: make(chan struct{}, maxInFlightEnvelopeDecodes),
 		sszEncoder:        &consensus.SSZSnappyCodec{},
 		statSendMum:       syncx.NewRWMap[string, int](),
 		statSendLib:       syncx.NewRWMap[string, int](),

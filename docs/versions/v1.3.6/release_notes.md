@@ -1,6 +1,6 @@
 # v1.3.6
 
-> **Supported release (Mainnet only).** v1.3.6 is the supported release for **Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 on `v2.0.1` (hard release) and Glamsterdam on **[v2.0.2](../v2.0.2/release_notes.md)** (Hoodi only) — Hoodi operators must use **v2.0.2**. A Mainnet gateway that is already reachable on `33213` needs no configuration change. **v1.3.5 and earlier are unsupported** (v1.3.2 and v1.3.3 contained security vulnerabilities).
+> **Supported release (Mainnet only).** v1.3.6 is the supported release for **Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 on `v2.0.1` (hard release) and Glamsterdam on **[v2.0.4](../v2.0.4/release_notes.md)** (Hoodi only) — Hoodi operators must use **v2.0.4**. A Mainnet gateway that is already reachable on `33213` needs no configuration change. **v1.3.5 and earlier are unsupported** (v1.3.2 and v1.3.3 contained security vulnerabilities).
 
 ## Highlights
 
@@ -43,8 +43,9 @@ No firewall or CL peering changes are required unless you set an announce addres
 
 | Version     | Status                              |
 | ----------- | ----------------------------------- |
-| v2.0.2      | **CURRENT (Hoodi only)**            |
-| v2.0.1      | supported (Hoodi only)              |
+| v2.0.4      | **CURRENT (Hoodi only)**            |
+| v2.0.2      | supported (Hoodi only) / upgrade recommended |
+| v2.0.1      | supported (Hoodi only) / upgrade recommended |
 | v1.3.6      | **supported (Mainnet only)**        |
 | v1.3.5      | DEPRECATED / unsupported            |
 | v1.3.4      | DEPRECATED / unsupported            |

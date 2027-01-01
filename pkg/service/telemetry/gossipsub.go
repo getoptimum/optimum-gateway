@@ -127,17 +127,18 @@ func initGatewayMetrics() {
 		subsystem,
 		"Number of execution_payload envelopes where libp2p delivered before or equal to mump2p",
 	)
+	executionPayloadArrivalBuckets := []float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 3000, 4000, 5000, 6000, 7500, 9000, 12000}
 	executionPayloadArrivalMumP2PMs = commonmetrics.NewSimpleHistogram(
 		"execution_payload_arrival_mump2p_ms",
 		subsystem,
 		"execution_payload envelope arrival latency via mump2p relative to slot start (ms)",
-		[]float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000},
+		executionPayloadArrivalBuckets,
 	)
 	executionPayloadArrivalLibP2PMs = commonmetrics.NewSimpleHistogram(
 		"execution_payload_arrival_libp2p_ms",
 		subsystem,
 		"execution_payload envelope arrival latency via libp2p relative to slot start (ms)",
-		[]float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000},
+		executionPayloadArrivalBuckets,
 	)
 	lastBlockReceivedTimestamp = commonmetrics.NewGaugeVec(
 		"last_block_received_timestamp",

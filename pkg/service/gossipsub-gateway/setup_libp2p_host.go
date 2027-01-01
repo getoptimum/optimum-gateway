@@ -155,7 +155,13 @@ func (s *Service) setupLibP2PHost() error {
 		libp2ppubsub.WithPeerExchange(false),
 		libp2ppubsub.WithMaxMessageSize(consensus.MaxCompressedGossipSize()),
 		libp2ppubsub.WithEventTracer(s.peerTopicTracer),
-		libp2ppubsub.WithRawTracer(&executionPayloadTracer{log: s.log}),
+		libp2ppubsub.WithRawTracer(&executionPayloadTracer{
+			log:    s.log,
+			selfID: s.hostLibP2P.ID(),
+			onDuplicate: func(topic string, data []byte, recvAt int64) {
+				s.measureExecutionPayloadAsync(s.log, topic, entities.SourceLibP2P, data, recvAt)
+			},
+		}),
 	}
 	if len(directCLPeers) > 0 {
 		options = append(options,
