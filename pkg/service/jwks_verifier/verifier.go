@@ -54,6 +54,8 @@ type Claims struct {
 	// ClusterIDs is the set of clusters the token authorizes (finding #707).
 	// Enforced at the handshake, not here (mirrors chain_id).
 	ClusterIDs []string `json:"cluster_ids"`
+	// OperatorID binds stream tokens to the issuing operator.
+	OperatorID string `json:"operator_id"`
 	// Gateway metadata (services token only), used for metric self-labeling.
 	Label           string `json:"label"`
 	Region          string `json:"region"`
