@@ -121,6 +121,7 @@ func (s *Service) composeBlockTelemetry(ev *blockArrival) {
 	case entities.SourceStream:
 		// Push counts as mump2p arrival time; peer fields stay empty and no path metric (ADR-0011).
 		created.MumSeenAtMs = ev.recvAt
+		telemetry.ObserveStreamArrivalLatency(ev.recvAt - created.SlotTime)
 	case entities.SourceLibP2P:
 		created.EthSeenAtMs = ev.recvAt // mark time when we received block from libp2p
 		created.EthUpstreamPeerID = ev.upstreamPeerID

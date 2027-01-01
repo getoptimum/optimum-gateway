@@ -26,8 +26,12 @@ func (s *Service) composeEnvelopeTelemetry(ev *blockArrival) {
 	switch ev.source {
 	case entities.SourceLibP2P:
 		created.EnvelopeEthSeenAtMs = ev.recvAt
-	case entities.SourceMumP2P, entities.SourceStream:
+	case entities.SourceMumP2P:
 		created.EnvelopeMumSeenAtMs = ev.recvAt
+		created.EnvelopeMumObserved = true
+	case entities.SourceStream:
+		created.EnvelopeMumSeenAtMs = ev.recvAt
+		created.EnvelopeStreamObserved = true
 	}
 	// firstEnvelope is independent of the block row: an envelope can be the first
 	// observation of a slot, or arrive after the block already created the row.
@@ -43,9 +47,21 @@ func (s *Service) composeEnvelopeTelemetry(ev *blockArrival) {
 			} else {
 				firstOnTransport = false
 			}
-		case entities.SourceMumP2P, entities.SourceStream:
+		case entities.SourceMumP2P:
 			if value.EnvelopeMumSeenAtMs == 0 {
 				value.EnvelopeMumSeenAtMs = ev.recvAt
+			}
+			if !value.EnvelopeMumObserved {
+				value.EnvelopeMumObserved = true
+			} else {
+				firstOnTransport = false
+			}
+		case entities.SourceStream:
+			if value.EnvelopeMumSeenAtMs == 0 {
+				value.EnvelopeMumSeenAtMs = ev.recvAt
+			}
+			if !value.EnvelopeStreamObserved {
+				value.EnvelopeStreamObserved = true
 			} else {
 				firstOnTransport = false
 			}
@@ -67,10 +83,12 @@ func (s *Service) composeEnvelopePublishTelemetry(ev *blockArrival) {
 	created := s.newSlotRow(ev.slot)
 	created.EnvelopeMumPublishedAtMs = ev.publishedAt
 	created.EnvelopeMumSeenAtMs = ev.publishedAt
+	created.EnvelopeMumObserved = true
 	s.trackedSlots.Upsert(ev.slot, func(value *entities.LatencyComparator) *entities.LatencyComparator {
 		value.ChainID = s.srvForkMgr.AppChainID()
 		value.EnvelopeMumPublishedAtMs = ev.publishedAt
 		value.EnvelopeMumSeenAtMs = ev.publishedAt
+		value.EnvelopeMumObserved = true
 		return value
 	}, created)
 	s.enqueueBlockLatencyExport(ev.slot)

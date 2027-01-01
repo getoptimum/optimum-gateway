@@ -30,6 +30,8 @@ type LatencyComparator struct {
 	EnvelopeEthSeenAtMs      int64  `json:"t_envelope_eth_seen_ms,omitempty"`
 	EnvelopeMumSeenAtMs      int64  `json:"t_envelope_mum_seen_ms,omitempty"`
 	EnvelopeMumPublishedAtMs int64  `json:"t_envelope_mum_published_ms,omitempty"`
+	EnvelopeMumObserved      bool   `json:"-"`                              // per-transport arrival histogram dedup (local only)
+	EnvelopeStreamObserved   bool   `json:"-"`                              // per-transport arrival histogram dedup (local only)
 	OriginGatewayID          string `json:"origin_gateway_id,omitempty"`    // Original source gateway (from P2PMessage.SourceNodeID)
 	UpstreamPeerID           string `json:"upstream_peer_id,omitempty"`     // Immediate mump2p peer that sent this message (from P2PMessage.UpstreamPeerID)
 	EthUpstreamPeerID        string `json:"eth_upstream_peer_id,omitempty"` // libp2p peer that delivered the block (from gossipsub msg.ReceivedFrom)

@@ -144,3 +144,43 @@ func TestEnvelopeBeforeBlockKeepsBlockMetadata(t *testing.T) {
 	require.Equal(t, int64(3100), got.EthSeenAtMs)
 	require.Equal(t, int64(3000), got.EnvelopeEthSeenAtMs)
 }
+
+func TestEnvelopeStreamSourceMetrics(t *testing.T) {
+	srv, bootstrap, cfg := getTestSrv(t)
+	telemetry.InitMetrics(t.Context(), test_utils.GetClean(t).Log, cfg)
+
+	streamFirstBefore := firstSeen(t, "execution_payload_first_seen_stream_total")
+	mumFirstBefore := firstSeen(t, "execution_payload_first_seen_mump2p_total")
+	streamArrivalBefore := histogramCount(t, "execution_payload_arrival_stream_ms")
+	mumArrivalBefore := histogramCount(t, "execution_payload_arrival_mump2p_ms")
+
+	// Stream arrives first, then mump2p arrives later, then a duplicate stream arrives.
+	// Both stream and mump2p must record their own arrival histogram sample once;
+	// only stream counts as first-seen.
+	const streamFirst = uint64(70)
+	slotTime := chainstate.SlotStartTime(streamFirst).UnixMilli()
+	srv.HandleExecutionPayload(entities.SourceStream, streamFirst, slotTime+100)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleExecutionPayload(entities.SourceMumP2P, streamFirst, slotTime+150)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleExecutionPayload(entities.SourceStream, streamFirst, slotTime+180)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+
+	require.Equal(t, streamFirstBefore+1, firstSeen(t, "execution_payload_first_seen_stream_total"))
+	require.Equal(t, mumFirstBefore, firstSeen(t, "execution_payload_first_seen_mump2p_total"))
+	require.Equal(t, streamArrivalBefore+1, histogramCount(t, "execution_payload_arrival_stream_ms"))
+	require.Equal(t, mumArrivalBefore+1, histogramCount(t, "execution_payload_arrival_mump2p_ms"))
+
+	// Reverse order: mump2p arrives first, then stream arrives later.
+	const mumFirst = uint64(71)
+	mumSlotTime := chainstate.SlotStartTime(mumFirst).UnixMilli()
+	srv.HandleExecutionPayload(entities.SourceMumP2P, mumFirst, mumSlotTime+80)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	srv.HandleExecutionPayload(entities.SourceStream, mumFirst, mumSlotTime+120)
+	bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+
+	require.Equal(t, streamFirstBefore+1, firstSeen(t, "execution_payload_first_seen_stream_total"))
+	require.Equal(t, mumFirstBefore+1, firstSeen(t, "execution_payload_first_seen_mump2p_total"))
+	require.Equal(t, streamArrivalBefore+2, histogramCount(t, "execution_payload_arrival_stream_ms"))
+	require.Equal(t, mumArrivalBefore+2, histogramCount(t, "execution_payload_arrival_mump2p_ms"))
+}

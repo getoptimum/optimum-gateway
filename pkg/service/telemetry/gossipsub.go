@@ -30,12 +30,15 @@ var (
 	blocksFirstSeenStream prometheus.Counter
 	blockArrivalMumP2PMs  prometheus.Histogram
 	blockArrivalLibP2PMs  prometheus.Histogram
+	blockArrivalStreamMs  prometheus.Histogram
 
-	// execution_payload first-seen race metrics, mirroring the beacon_block pair
+	// execution_payload first-seen race metrics, mirroring the beacon_block trio
 	executionPayloadsFirstSeenMumP2P prometheus.Counter
 	executionPayloadsFirstSeenLibP2P prometheus.Counter
+	executionPayloadsFirstSeenStream prometheus.Counter
 	executionPayloadArrivalMumP2PMs  prometheus.Histogram
 	executionPayloadArrivalLibP2PMs  prometheus.Histogram
+	executionPayloadArrivalStreamMs  prometheus.Histogram
 
 	lastBlockReceivedTimestamp prometheus.Gauge
 
@@ -105,17 +108,24 @@ func initGatewayMetrics() {
 		subsystem,
 		"Number of beacon blocks where a stream publish arrived first",
 	)
+	blockArrivalBuckets := []float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000}
 	blockArrivalMumP2PMs = commonmetrics.NewSimpleHistogram(
 		"block_arrival_mump2p_ms",
 		subsystem,
 		"Beacon block arrival latency via mump2p relative to slot start (ms)",
-		[]float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000},
+		blockArrivalBuckets,
 	)
 	blockArrivalLibP2PMs = commonmetrics.NewSimpleHistogram(
 		"block_arrival_libp2p_ms",
 		subsystem,
 		"Beacon block arrival latency via libp2p relative to slot start (ms)",
-		[]float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000},
+		blockArrivalBuckets,
+	)
+	blockArrivalStreamMs = commonmetrics.NewSimpleHistogram(
+		"block_arrival_stream_ms",
+		subsystem,
+		"Beacon block arrival latency via stream publish relative to slot start (ms)",
+		blockArrivalBuckets,
 	)
 	executionPayloadsFirstSeenMumP2P = commonmetrics.NewCounter(
 		"execution_payload_first_seen_mump2p_total",
@@ -126,6 +136,11 @@ func initGatewayMetrics() {
 		"execution_payload_first_seen_libp2p_total",
 		subsystem,
 		"Number of execution_payload envelopes where libp2p delivered before or equal to mump2p",
+	)
+	executionPayloadsFirstSeenStream = commonmetrics.NewCounter(
+		"execution_payload_first_seen_stream_total",
+		subsystem,
+		"Number of execution_payload envelopes where a stream publish arrived first",
 	)
 	executionPayloadArrivalBuckets := []float64{50, 100, 150, 200, 300, 500, 750, 1000, 2000, 3000, 4000, 5000, 6000, 7500, 9000, 12000}
 	executionPayloadArrivalMumP2PMs = commonmetrics.NewSimpleHistogram(
@@ -138,6 +153,12 @@ func initGatewayMetrics() {
 		"execution_payload_arrival_libp2p_ms",
 		subsystem,
 		"execution_payload envelope arrival latency via libp2p relative to slot start (ms)",
+		executionPayloadArrivalBuckets,
+	)
+	executionPayloadArrivalStreamMs = commonmetrics.NewSimpleHistogram(
+		"execution_payload_arrival_stream_ms",
+		subsystem,
+		"execution_payload envelope arrival latency via stream publish relative to slot start (ms)",
 		executionPayloadArrivalBuckets,
 	)
 	lastBlockReceivedTimestamp = commonmetrics.NewGaugeVec(
@@ -207,10 +228,12 @@ func IncExecutionPayloadsFirstSeen(source entities.Source) {
 		return
 	}
 	switch source {
-	case entities.SourceMumP2P, entities.SourceStream:
+	case entities.SourceMumP2P:
 		executionPayloadsFirstSeenMumP2P.Inc()
 	case entities.SourceLibP2P:
 		executionPayloadsFirstSeenLibP2P.Inc()
+	case entities.SourceStream:
+		executionPayloadsFirstSeenStream.Inc()
 	}
 }
 
@@ -221,10 +244,12 @@ func RecordExecutionPayloadArrival(source entities.Source, recvAt, slotStartMs i
 	}
 	ms := float64(recvAt - slotStartMs)
 	switch source {
-	case entities.SourceMumP2P, entities.SourceStream:
+	case entities.SourceMumP2P:
 		executionPayloadArrivalMumP2PMs.Observe(ms)
 	case entities.SourceLibP2P:
 		executionPayloadArrivalLibP2PMs.Observe(ms)
+	case entities.SourceStream:
+		executionPayloadArrivalStreamMs.Observe(ms)
 	}
 }
 
@@ -251,6 +276,12 @@ func ObserveMumP2PArrivalLatency(ms int64) {
 func ObserveLibP2PArrivalLatency(ms int64) {
 	if enabledMetrics {
 		blockArrivalLibP2PMs.Observe(float64(ms))
+	}
+}
+
+func ObserveStreamArrivalLatency(ms int64) {
+	if enabledMetrics {
+		blockArrivalStreamMs.Observe(float64(ms))
 	}
 }
 
