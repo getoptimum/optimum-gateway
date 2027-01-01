@@ -62,15 +62,11 @@ reset: stop ## Reset project for re-init prysm
 
 stop: ## Stop compose services
 	@echo "Stopping ${PROJECT_NAME} services..."
-	docker compose down
+	docker compose --profile '*' down
 
 clean: stop ## Stop services and remove all data + env
 	@echo "Cleaning ${PROJECT_NAME} completely..."
-	# Stop and remove *all* docker containers
-	docker stop $$(docker ps -a -q) || true
-	docker rm $$(docker ps -a -q) || true
-	docker volume prune -f
-	docker network prune -f
+	docker compose --profile '*' down -v --remove-orphans
 	# Remove local data dirs
 	rm -rf ${ETHEREUM_KEY_DIR}
 	rm -rf ${GETH_DATA_DIR}
