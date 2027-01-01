@@ -48,7 +48,7 @@ Both tokens are ES256-signed and valid for 6 hours; the gateway refreshes them w
 
 ## Networks (Mainnet only)
 
-> **v1.3.6 is for Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 (`v2.0.1`) and Glamsterdam ([v2.0.2](../v2.0.2/02_configuration.md), Hoodi only).
+> **v1.3.6 is for Mainnet only** (`optimum_ethereum_mainnet_v0_1`). Hoodi has moved to mump2p v2 (`v2.0.1`) and Glamsterdam ([v2.0.4](../v2.0.4/02_configuration.md), Hoodi only).
 
 The network is selected by your **credential**, not by config. A Mainnet API key or join key runs Mainnet. Set the Mainnet `gateway_cluster_id` you were assigned during onboarding (`optimum_ethereum_mainnet_v0_1`).
 

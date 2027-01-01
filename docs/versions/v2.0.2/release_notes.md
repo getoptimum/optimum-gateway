@@ -1,6 +1,6 @@
 # v2.0.2
 
-> **Current release (Hoodi only — Glamsterdam hard fork).** v2.0.2 is the current release for **Hoodi only**, adding `execution_payload` topic bridging for the Hoodi Glamsterdam (Gloas) hard fork. Because Glamsterdam is live on Hoodi only, v2.0.2 targets **Hoodi (`optimum_ethereum_hoodi_v0_2`) only** — **Mainnet operators should continue running [v1.3.6](../v1.3.6/release_notes.md)** (`optimum_ethereum_mainnet_v0_1`). v2.0.1 (Hoodi) and v1.3.6 (Mainnet) stay supported. **v1.3.5 is now unsupported**. v1.3.2 and v1.3.3 are unsupported because they contained security vulnerabilities.
+> **Supported release (Hoodi only).** v2.0.2 stays supported for **Hoodi only** (`optimum_ethereum_hoodi_v0_2`). It added `execution_payload` topic bridging for the Hoodi Glamsterdam (Gloas) hard fork. Hoodi operators should move to **[v2.0.4](../v2.0.4/release_notes.md)** for the fix that stops repeated duplicate deliveries over mump2p. **Mainnet operators should run [v1.3.6](../v1.3.6/release_notes.md)** (`optimum_ethereum_mainnet_v0_1`). **v1.3.5 and earlier are unsupported** (v1.3.2 and v1.3.3 contained security vulnerabilities).
 
 ## Highlights
 
@@ -54,8 +54,9 @@ No firewall or CL peering changes are required. Keep `33212` private to your CL 
 
 | Version     | Status                       |
 | ----------- | ---------------------------- |
-| v2.0.2      | **CURRENT (Hoodi only)**     |
-| v2.0.1      | supported (Hoodi only)       |
+| v2.0.4      | **CURRENT (Hoodi only)**     |
+| v2.0.2      | supported (Hoodi only) / upgrade recommended |
+| v2.0.1      | supported (Hoodi only) / upgrade recommended |
 | v1.3.6      | supported (Mainnet only)     |
 | v1.3.5      | DEPRECATED / unsupported     |
 | v1.3.4      | DEPRECATED / unsupported     |

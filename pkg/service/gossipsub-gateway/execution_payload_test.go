@@ -3,12 +3,14 @@ package gossipsub_gateway
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang/snappy"
 	libp2ppubsub "github.com/libp2p/go-libp2p-pubsub"
 	pubsubpb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -20,6 +22,7 @@ import (
 	"github.com/getoptimum/optimum-common/pkg/logger"
 	"github.com/getoptimum/optimum-gateway/pkg/config"
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
+	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
 	"github.com/getoptimum/optimum-gateway/pkg/protocol/consensus"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 )
@@ -92,6 +95,45 @@ func TestExecutionPayloadTracerLogsEveryLibP2PCopy(t *testing.T) {
 		require.Equal(t, i == 0, line["first_seen"])
 		require.Positive(t, line["received_at_ms"])
 	}
+}
+
+func TestExecutionPayloadTracerMeasuresRemoteDuplicatesOnly(t *testing.T) {
+	logs, _ := arrivalLogger()
+	self := peer.ID("self-gw")
+	remote := peer.ID("prysm")
+	remote2 := peer.ID("lighthouse")
+	libp2pWon := []byte{9, 8, 7}
+	mump2pWon := []byte{6, 5, 4}
+
+	var calls int
+	var gotTopic string
+	var gotData []byte
+	var gotRecvAt int64
+	tr := &executionPayloadTracer{
+		log:    logs,
+		selfID: self,
+		onDuplicate: func(topic string, data []byte, recvAt int64) {
+			calls++
+			gotTopic, gotData, gotRecvAt = topic, data, recvAt
+		},
+	}
+
+	// When libp2p wins (remote DeliverMessage), subsequent remote duplicates must not trigger onDuplicate.
+	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, libp2pWon, remote))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, libp2pWon, remote2))
+	// Self duplicates and oversized duplicates must not trigger onDuplicate.
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, self))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, make([]byte, consensus.MaxCompressedGossipSize()+1), remote))
+	require.Zero(t, calls)
+
+	// When mump2p wins (self DeliverMessage), only the first remote duplicate triggers onDuplicate.
+	tr.DeliverMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, self))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, remote))
+	tr.DuplicateMessage(pubsubMessage(testExecutionPayloadTopic, mump2pWon, remote2))
+	require.Equal(t, 1, calls)
+	require.Equal(t, testExecutionPayloadTopic, gotTopic)
+	require.Equal(t, mump2pWon, gotData)
+	require.Positive(t, gotRecvAt)
 }
 
 // Runs real GossipSub with the gateway's StrictNoSign policy: pubsub skips
@@ -218,10 +260,16 @@ func TestExecutionPayloadReachesTheCL(t *testing.T) {
 	require.Equal(t, before+1, executionPayloadCount(t, "execution_payload_received_total", "mump2p"))
 
 	beforeSkip := executionPayloadCount(t, "execution_payload_skipped_total", "cl")
+	oversized := make([]byte, consensus.MaxCompressedGossipSize()+1)
 	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
 		SourceNodeID: testPeerID,
 		Topic:        testExecutionPayloadTopic,
-		Message:      make([]byte, consensus.MaxCompressedGossipSize()+1),
+		Message:      oversized,
+	})
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID,
+		Topic:        testExecutionPayloadTopic,
+		Message:      oversized,
 	})
 	idle, cancelIdle := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancelIdle()
@@ -339,6 +387,84 @@ func TestExecutionPayloadCrossDirectionDedup(t *testing.T) {
 		Topic: testExecutionPayloadTopic, Message: fromMum,
 	})
 	require.Equal(t, beforeCL, executionPayloadCount(t, "execution_payload_received_total", directionCL))
+}
+
+func makeEnvelopeForSlot(slot uint64) []byte {
+	ssz := make([]byte, 720)
+	binary.LittleEndian.PutUint32(ssz[0:4], 100)      // envMessageOffset
+	binary.LittleEndian.PutUint32(ssz[100:104], 80)   // envPayloadInnerOff
+	binary.LittleEndian.PutUint64(ssz[712:720], slot) // slot_number
+	return snappy.Encode(nil, ssz)
+}
+
+func TestExecutionPayloadStaleSlotIsNotForwarded(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)
+	sub := joinCLTopic(t, svc, testExecutionPayloadTopic)
+
+	current := chainstate.CurrentSlot(time.Now())
+	stale := makeEnvelopeForSlot(current - staleSlotThreshold - 1)
+	fresh := makeEnvelopeForSlot(current)
+
+	// mump2p -> CL: stale envelope must not reach the CL, fresh must.
+	beforeMum := executionPayloadCount(t, "execution_payload_received_total", directionMumP2P)
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: stale,
+	})
+	idle, cancelIdle := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancelIdle()
+	_, err := sub.Next(idle)
+	require.Error(t, err, "stale mump2p envelope must not be forwarded to CL")
+	require.Equal(t, beforeMum, executionPayloadCount(t, "execution_payload_received_total", directionMumP2P))
+
+	svc.processMumP2PMessage(svc.log, &commonentities.P2PMessage{
+		SourceNodeID: testPeerID, Topic: testExecutionPayloadTopic, Message: fresh,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := sub.Next(ctx)
+	require.NoError(t, err, "fresh mump2p envelope must reach CL")
+	require.Equal(t, fresh, got.Data)
+
+	// CL -> mump2p: stale envelope must not be published or cached in messagesMap.
+	beforeCL := executionPayloadCount(t, "execution_payload_received_total", directionCL)
+	svc.processCLExecutionPayload(svc.log, &entities.CLMessage{
+		Topic: testExecutionPayloadTopic, Message: stale,
+	})
+	_, seen := svc.messagesMap.Get(commonhash.XXHash(stale))
+	require.False(t, seen, "stale CL envelope must be dropped before dedup/publish")
+	require.Equal(t, beforeCL, executionPayloadCount(t, "execution_payload_received_total", directionCL))
+}
+
+func TestExecutionPayloadArrivalBucketsResolveAbove5s(t *testing.T) {
+	svc, _ := newGateway(t)
+	t.Cleanup(svc.messagesMap.Close)
+	telemetry.InitMetrics(t.Context(), svc.log, svc.cfg)
+
+	const slotStart int64 = 1_000_000
+	telemetry.RecordExecutionPayloadArrival(entities.SourceMumP2P, slotStart+7500, slotStart)
+
+	families, err := telemetry.CustomRegistry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if !strings.HasSuffix(family.GetName(), "execution_payload_arrival_mump2p_ms") {
+			continue
+		}
+		h := family.Metric[0].GetHistogram()
+		var le5000, le9000 uint64
+		for _, b := range h.GetBucket() {
+			if b.GetUpperBound() == 5000 {
+				le5000 = b.GetCumulativeCount()
+			}
+			if b.GetUpperBound() == 9000 {
+				le9000 = b.GetCumulativeCount()
+			}
+		}
+		require.Greater(t, le9000, le5000, "7500ms arrival must land in a finite bucket above 5000ms")
+		return
+	}
+	t.Fatal("execution_payload_arrival_mump2p_ms metric not registered")
 }
 
 func executionPayloadCount(t *testing.T, name, direction string) float64 {

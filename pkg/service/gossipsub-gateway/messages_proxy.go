@@ -155,8 +155,8 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 			return
 		}
 	case meta.IsExecutionPayload():
-		// before self/dedup so a node that saw it on libp2p first still stamps mump2p arrival
-		s.measureExecutionPayloadArrival(l, msg.Topic, entities.SourceMumP2P, msg.Message)
+		s.processMumP2PExecutionPayload(l, msg, messageFromSelf)
+		return
 	}
 
 	if messageFromSelf {
@@ -169,8 +169,6 @@ func (s *Service) processMumP2PMessage(l logger.AppLogger, msg *commonentities.P
 	switch {
 	case meta.IsBeaconBlock():
 		s.processMumP2PBeaconBlock(l, msg, slot)
-	case meta.IsExecutionPayload():
-		s.processMumP2PExecutionPayload(l, msg)
 	case msg.Topic == mumP2PAggregatedMessagesTopic:
 		s.handleAggregatedMessages(l, msg)
 	}

@@ -1,6 +1,6 @@
 # Optimum Gateway - User Guide
 
-> **Current release (Hoodi only — Glamsterdam hard fork):** v2.0.2 is the current release for **Hoodi only**, adding Gloas `execution_payload` topic bridging for the Hoodi Glamsterdam hard fork on top of mump2p v2 (`optimum_ethereum_hoodi_v0_2`). Because Glamsterdam is live on Hoodi only, **Mainnet operators should continue running [v1.3.6](../v1.3.6/index.md)**. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). v2.0.1 (Hoodi) and v1.3.6 (Mainnet) stay supported. v1.3.5 and earlier are unsupported.
+> **Supported (Hoodi only).** v2.0.2 stays supported for **Hoodi only** (`optimum_ethereum_hoodi_v0_2`). It added Gloas `execution_payload` topic bridging for the Hoodi Glamsterdam hard fork on top of mump2p v2. Kubernetes deployments require a `Memory` `emptyDir` mounted at `/dev/shm` (enabled by default in Helm chart `0.5.0+`). Hoodi operators should move to [v2.0.4](../v2.0.4/index.md) for the fix that stops repeated duplicate deliveries over mump2p. **Mainnet operators should run [v1.3.6](../v1.3.6/index.md).** v1.3.5 and earlier are unsupported.
 
 > **Release Notes:** [What's new in v2.0.2](./release_notes.md)
 
