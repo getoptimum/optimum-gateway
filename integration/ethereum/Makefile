@@ -8,6 +8,8 @@ JWT_SECRET_FILE := ${PWD}/hop-hoodi/jwt.hex
 ENV_FILE := .env
 ENV_EXAMPLE := .env.example
 PLATFORM := linux/arm64
+# Every compose profile, so stop/clean reach all services in this project (and nothing else)
+ALL_PROFILES := --profile full --profile lite --profile geth --profile nethermind --profile prysm --profile teku --profile lighthouse --profile nimbus --profile lodestar
 
 help: ## Show help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
@@ -62,15 +64,12 @@ reset: stop ## Reset project for re-init prysm
 
 stop: ## Stop compose services
 	@echo "Stopping ${PROJECT_NAME} services..."
-	docker compose down
+	docker compose ${ALL_PROFILES} down --remove-orphans
 
 clean: stop ## Stop services and remove all data + env
 	@echo "Cleaning ${PROJECT_NAME} completely..."
-	# Stop and remove *all* docker containers
-	docker stop $$(docker ps -a -q) || true
-	docker rm $$(docker ps -a -q) || true
-	docker volume prune -f
-	docker network prune -f
+	# Remove only this project's containers, networks and named volumes
+	docker compose ${ALL_PROFILES} down -v --remove-orphans
 	# Remove local data dirs
 	rm -rf ${ETHEREUM_KEY_DIR}
 	rm -rf ${GETH_DATA_DIR}
