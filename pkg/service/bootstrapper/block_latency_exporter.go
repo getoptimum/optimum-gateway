@@ -33,19 +33,25 @@ func (s *Service) enqueueBlockLatencyExport(slot uint64) {
 }
 
 func (s *Service) runBlockLatencyExporter() {
+	if s.exporterDone != nil {
+		defer close(s.exporterDone)
+	}
 	t := time.NewTicker(exportRetryWait)
 	defer t.Stop()
 	for {
 		select {
 		case <-s.ctx.Done():
+			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), exportReqTimeout)
+			s.exportSend(flushCtx)
+			cancel()
 			return
 		case <-t.C:
-			s.exportSend()
+			s.exportSend(s.ctx)
 		}
 	}
 }
 
-func (s *Service) exportSend() {
+func (s *Service) exportSend(parentCtx context.Context) {
 	items := s.takeResendBatch()
 	if len(items) == 0 {
 		return
@@ -53,7 +59,7 @@ func (s *Service) exportSend() {
 	url := utils.BootstrapHandleBlockLatencyBulkURL(s.cfg.RemoteBootstrapURL)
 	chunks := commonslices.ChunkSlice(items, exportChunkSize)
 	for i, chunk := range chunks {
-		ctx, cancel := context.WithTimeout(s.ctx, exportReqTimeout)
+		ctx, cancel := context.WithTimeout(parentCtx, exportReqTimeout)
 		_, code, err := commonnet.PostCurl[any](ctx, url, chunk, s.bearerAuthHeader(ctx))
 		cancel()
 		switch {

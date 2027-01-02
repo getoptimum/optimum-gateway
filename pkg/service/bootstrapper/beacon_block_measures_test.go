@@ -9,6 +9,7 @@ import (
 
 	"github.com/getoptimum/optimum-gateway/pkg/entities"
 	chainstate "github.com/getoptimum/optimum-gateway/pkg/protocol/chain_state"
+	"github.com/getoptimum/optimum-gateway/pkg/service/bootstrapper"
 	"github.com/getoptimum/optimum-gateway/pkg/service/telemetry"
 	"github.com/getoptimum/optimum-gateway/pkg/test_utils"
 )
@@ -244,6 +245,40 @@ func TestHandleBeaconBlockStreamAfterLibP2P(t *testing.T) {
 	require.Equal(t, int64(2_000), req.Payload.MumSeenAtMs)
 	require.Empty(t, req.Payload.UpstreamPeerID)
 	require.Equal(t, int64(1_000), req.Payload.EthSeenAtMs)
+}
+
+func TestSkipPreBootSlots(t *testing.T) {
+	srv, bootstrap, _ := getTestSrv(t)
+	const preBootSlot = uint64(100)
+	bootstrapper.SetStartedAtMs(srv, chainstate.SlotStartTime(preBootSlot).UnixMilli()+1)
+
+	srv.HandleBeaconBlock(entities.SourceMumP2P, preBootSlot, 1, 512, 1_000, "origin-a", "upstream-a")
+	srv.HandleExecutionPayload(entities.SourceMumP2P, preBootSlot, 1_100)
+	bootstrap.AssertNoBlockLatencyRequest(t, 200*time.Millisecond)
+
+	const postBootSlot = preBootSlot + 1
+	srv.HandleBeaconBlock(entities.SourceMumP2P, postBootSlot, 1, 512, 2_000, "origin-a", "upstream-a")
+	req := bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, postBootSlot, req.Payload.BlockSlot)
+}
+
+func TestStopFlushesPendingBlockLatency(t *testing.T) {
+	t.Cleanup(bootstrapper.SetExportRetryWait(time.Hour))
+	srv, bootstrap, _ := getTestSrv(t)
+
+	const slot = uint64(200)
+	srv.HandleBeaconBlock(entities.SourceMumP2P, slot, 9, 1024, 1_500, "origin-a", "upstream-a")
+	require.Eventually(t, func() bool {
+		return bootstrapper.PendingExportCount(srv) > 0
+	}, time.Second, time.Millisecond)
+
+	// Ticker is set to 1h, so nothing should be exported before Stop.
+	bootstrap.AssertNoBlockLatencyRequest(t, 100*time.Millisecond)
+
+	srv.Stop()
+	req := bootstrap.WaitBlockLatencyRequest(t, 5*time.Second)
+	require.Equal(t, slot, req.Payload.BlockSlot)
+	require.Equal(t, int64(1_500), req.Payload.MumSeenAtMs)
 }
 
 func firstSeen(t *testing.T, suffix string) float64 {

@@ -186,6 +186,9 @@ func (s *Service) Stop() {
 		return true
 	})
 	s.terminateLibP2PHost()
+	if s.srvBootstrapper != nil {
+		s.srvBootstrapper.Stop()
+	}
 }
 
 func (s *Service) terminateLibP2PHost() {
